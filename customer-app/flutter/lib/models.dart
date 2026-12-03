@@ -1,0 +1,116 @@
+import 'package:flutter/widgets.dart';
+
+class Category {
+  const Category({required this.id, required this.name, required this.shortName, required this.tint, required this.fromPrice});
+
+  final String id;
+  final String name;
+  final String shortName;
+
+  /// Pastel colour of the category card and of the category header.
+  final Color tint;
+
+  /// Lowest price in the category, in fils.
+  final int fromPrice;
+
+  String get image => 'assets/images/cat-$id.png';
+}
+
+class Product {
+  const Product({required this.id, required this.categoryId, required this.name, required this.unit, required this.price, this.oldPrice});
+
+  final String id;
+  final String categoryId;
+  final String name;
+  final String unit;
+
+  /// Price in fils (1/100 AED).
+  final int price;
+
+  /// Previous price in fils while the product is on offer.
+  final int? oldPrice;
+
+  String get image => 'assets/images/prod-$id.jpg';
+
+  int? get discountPercent {
+    final old = oldPrice;
+    if (old == null || old <= price) {
+      return null;
+    }
+    return ((old - price) / old * 100).round();
+  }
+}
+
+/// Sample data. Replace with the shop's real catalogue and product photos.
+class Catalog {
+  static const List<Category> categories = [
+    Category(id: 'fruitveg', name: 'Fruits & Vegetables', shortName: 'Fruits & Veg', tint: Color(0xFFD9F7DD), fromPrice: 395),
+    Category(id: 'bakery', name: 'Bakery', shortName: 'Bakery', tint: Color(0xFFFDEFB8), fromPrice: 450),
+    Category(id: 'meatfish', name: 'Meat & Fish', shortName: 'Meat & Fish', tint: Color(0xFFFDD9C7), fromPrice: 1800),
+    Category(id: 'dairy', name: 'Dairy & Eggs', shortName: 'Dairy & Eggs', tint: Color(0xFFD5ECFA), fromPrice: 575),
+    Category(id: 'dates', name: 'Dates & Nuts', shortName: 'Dates & Nuts', tint: Color(0xFFE6F5B5), fromPrice: 1850),
+    Category(id: 'drinks', name: 'Juices & Water', shortName: 'Drinks', tint: Color(0xFFFBD3D6), fromPrice: 150),
+  ];
+
+  static const List<Product> products = [
+    Product(id: 'banana', categoryId: 'fruitveg', name: 'Bananas', unit: '1 kg', price: 525, oldPrice: 650),
+    Product(id: 'apple', categoryId: 'fruitveg', name: 'Red Apples', unit: '1 kg', price: 750),
+    Product(id: 'strawberry', categoryId: 'fruitveg', name: 'Strawberries', unit: '250 g', price: 1150, oldPrice: 1400),
+    Product(id: 'orange', categoryId: 'fruitveg', name: 'Oranges', unit: '1 kg', price: 600),
+    Product(id: 'avocado', categoryId: 'fruitveg', name: 'Avocados', unit: '2 pieces', price: 900),
+    Product(id: 'pear', categoryId: 'fruitveg', name: 'Pears', unit: '1 kg', price: 825),
+    Product(id: 'tomato', categoryId: 'fruitveg', name: 'Tomatoes', unit: '1 kg', price: 450),
+    Product(id: 'carrot', categoryId: 'fruitveg', name: 'Carrots', unit: '1 kg', price: 395),
+    Product(id: 'cucumber', categoryId: 'fruitveg', name: 'Cucumbers', unit: '500 g', price: 425),
+    Product(id: 'pepper', categoryId: 'fruitveg', name: 'Bell Peppers', unit: '500 g', price: 725, oldPrice: 875),
+    Product(id: 'loaf', categoryId: 'bakery', name: 'Farmhouse Loaf', unit: '400 g', price: 950),
+    Product(id: 'baguette', categoryId: 'bakery', name: 'Baguette', unit: '250 g', price: 450),
+    Product(id: 'bun', categoryId: 'bakery', name: 'Sesame Buns', unit: '4 pieces', price: 600, oldPrice: 750),
+    Product(id: 'donut', categoryId: 'bakery', name: 'Glazed Donuts', unit: '2 pieces', price: 700),
+    Product(id: 'steak', categoryId: 'meatfish', name: 'Beef Steak', unit: '300 g', price: 3400),
+    Product(id: 'fish', categoryId: 'meatfish', name: 'Sea Bream', unit: '1 piece', price: 2600),
+    Product(id: 'drumstick', categoryId: 'meatfish', name: 'Chicken Drumsticks', unit: '500 g', price: 1800, oldPrice: 2200),
+    Product(id: 'salmon', categoryId: 'meatfish', name: 'Salmon Fillet', unit: '200 g', price: 2900),
+    Product(id: 'milk', categoryId: 'dairy', name: 'Fresh Milk', unit: '1 L', price: 575),
+    Product(id: 'eggs', categoryId: 'dairy', name: 'Free-Range Eggs', unit: '12 pieces', price: 1325),
+    Product(id: 'cheese', categoryId: 'dairy', name: 'Cheddar Cheese', unit: '200 g', price: 1450, oldPrice: 1700),
+    Product(id: 'yogurt', categoryId: 'dairy', name: 'Strawberry Yogurt', unit: '150 g', price: 625),
+    Product(id: 'dates', categoryId: 'dates', name: 'Medjool Dates', unit: '500 g', price: 2450),
+    Product(id: 'almonds', categoryId: 'dates', name: 'Almonds', unit: '250 g', price: 1850, oldPrice: 2200),
+    Product(id: 'walnuts', categoryId: 'dates', name: 'Walnuts', unit: '250 g', price: 2100),
+    Product(id: 'pistachios', categoryId: 'dates', name: 'Pistachios', unit: '250 g', price: 2600),
+    Product(id: 'juice', categoryId: 'drinks', name: 'Orange Juice', unit: '1 L', price: 1100),
+    Product(id: 'applejuice', categoryId: 'drinks', name: 'Apple Juice', unit: '1 L', price: 950, oldPrice: 1150),
+    Product(id: 'water', categoryId: 'drinks', name: 'Still Water', unit: '1.5 L', price: 150),
+    Product(id: 'can', categoryId: 'drinks', name: 'Sparkling Water', unit: '330 ml', price: 300),
+  ];
+
+  static const List<String> popularIds = ['banana', 'strawberry', 'avocado', 'apple', 'orange'];
+
+  static const Map<String, String> blurbs = {
+    'fruitveg': 'Fresh produce, picked and packed to order.',
+    'bakery': 'Baked this morning by our partner bakery.',
+    'meatfish': 'Halal, kept chilled from the counter to your door.',
+    'dairy': 'Delivered cold, straight from the fridge.',
+    'dates': 'Sorted by hand and packed in resealable bags.',
+    'drinks': 'Delivered chilled when you order for now.',
+  };
+
+  static Category category(String id) {
+    return categories.firstWhere((c) => c.id == id, orElse: () => categories.first);
+  }
+
+  static Product product(String id) {
+    return products.firstWhere((p) => p.id == id, orElse: () => products.first);
+  }
+
+  static List<Product> inCategory(String categoryId) {
+    return products.where((p) => p.categoryId == categoryId).toList();
+  }
+
+  static List<Product> similarTo(Product product) {
+    return products.where((p) => p.categoryId == product.categoryId && p.id != product.id).take(6).toList();
+  }
+
+  static List<Product> get popular => popularIds.map(product).toList();
+}

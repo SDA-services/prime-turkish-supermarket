@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>baqala Team Klick-Prototyp</title>
+<style>
+/* Layout idea: one phone-sized work tool. Green header zones, one clear next action at the bottom, status always as a labelled chip. */
+:root{
+  --ink:#0B0F0C; --sec:#5F6360; --bg:#F4F6EF; --sep:#E2E6DA; --fill:#E8EBE0;
+  --brand:#0B6B3A; --soft:#E3F3E8; --lime:#C8F169; --mint:#E4F3E9;
+  --warn:#9B1C13; --warnsoft:#FDE2E0; --night:#0B1410; --nsoft:#B7C2BB; --desk:#D9DED1;
+  --hero:linear-gradient(160deg,#0D7040 0%,#095730 100%);
+  --display:"Nunito",ui-rounded,"SF Pro Rounded","Arial Rounded MT Bold",system-ui,sans-serif;
+  --body:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  color-scheme:light;
+}
+@font-face{font-family:"Nunito";font-weight:800;font-display:swap;src:url(font/Nunito-ExtraBold.ttf) format("truetype")}
+html,body{height:100%;margin:0}
+body{background:var(--desk);color:var(--ink);font-family:var(--body);font-size:16px;line-height:1.3;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+#stage{height:100%;display:flex;align-items:center;justify-content:center}
+#app{position:relative;width:100%;height:100%;max-width:430px;background:var(--bg);overflow:hidden}
+@media (min-width:520px){#app{width:390px;height:min(844px,calc(100% - 32px));border-radius:36px;box-shadow:0 24px 60px rgba(11,15,12,.28)}}
+#view{position:absolute;inset:0;display:flex;flex-direction:column}
+.scroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.scroll::-webkit-scrollbar,.hscroll::-webkit-scrollbar{display:none}
+.hscroll{display:flex;overflow-x:auto;scrollbar-width:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;margin:0;cursor:pointer;text-align:left}
+input,textarea{font:inherit}
+img{max-width:100%}
+h1,h2,p{margin:0}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px;border-radius:8px}
+.hero :focus-visible,.call :focus-visible{outline-color:#fff}
+.press{transition:transform .15s ease-out}
+.press:active{transform:scale(.96)}
+.d{font-family:var(--display);font-weight:800;letter-spacing:-.01em}
+.sec{color:var(--sec)}
+.row{display:flex;align-items:center;gap:12px}
+.card{background:#fff;border-radius:20px}
+.circle{position:relative;flex:none;width:44px;height:44px;border-radius:50%;background:#fff;color:var(--ink);display:flex;align-items:center;justify-content:center}
+.circle.soft{background:var(--soft);color:var(--brand)}
+.dot{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;box-sizing:border-box;padding:0 5px;border-radius:10px;background:var(--warn);color:#fff;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center}
+.cta{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:54px;box-sizing:border-box;padding:0 22px;border-radius:27px;background:var(--brand);color:#fff;font-size:17px;font-weight:600}
+.cta:disabled{background:var(--fill);color:var(--sec);cursor:default}
+.cta.ghost{background:#fff;color:var(--ink);border:1.5px solid #C7C7CC}
+.cta.warn{background:var(--warn)}
+.bar{flex:none;padding:12px 20px 14px;background:#fff;border-top:1px solid var(--sep)}
+.hero{position:relative;overflow:hidden;flex:none;padding:16px 20px 20px;border-radius:0 0 28px 28px;background:var(--hero);color:#fff}
+.hero::before{content:"";position:absolute;right:-70px;top:-90px;width:240px;height:240px;border-radius:50%;background:rgba(200,241,105,.14)}
+.hero>*{position:relative}
+.sect{margin:18px 0 10px;font-size:20px;line-height:25px}
+.tabbar{flex:none;display:grid;grid-template-columns:repeat(3,1fr);padding:6px 8px 8px;background:#fff;border-top:1px solid var(--sep)}
+.tab{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:49px;color:var(--sec);font-size:11px;font-weight:600}
+.tab i{position:relative;display:flex;align-items:center;justify-content:center;width:56px;height:30px;border-radius:15px}
+.tab.on{color:var(--brand)}
+.tab.on i{background:var(--soft)}
+.tab .dot{top:-4px;right:6px}
+/* status chips: always a word, colour only supports it */
+.st{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 10px;border-radius:13px;font-size:13px;font-weight:700;white-space:nowrap}
+.st.new{background:#FFE98A;color:#4A3800}
+.st.packing{background:#D5ECFA;color:#0B3A5C}
+.st.ready{background:var(--lime);color:#263D00}
+.st.onway,.st.arrived{background:var(--soft);color:var(--brand)}
+.st.done,.st.declined{background:var(--fill);color:var(--sec)}
+.st.problem{background:var(--warnsoft);color:var(--warn)}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:2px;border-radius:12px;background:var(--fill)}
+.seg button{height:40px;border-radius:10px;text-align:center;font-size:15px;font-weight:600}
+.seg button.on{background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.ocard{display:block;width:100%;box-sizing:border-box;margin-bottom:12px;padding:14px 16px}
+.kv{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:15px;color:var(--sec)}
+.kv svg{flex:none}
+.opt{display:flex;align-items:center;gap:12px;width:100%;min-height:56px}
+.opt+.opt{border-top:1px solid var(--sep)}
+.opt>svg:first-child{flex:none;color:var(--brand)}
+.opt>span{flex:1;min-width:0}
+.opt small{display:block;font-size:13px;color:var(--sec)}
+.opt b{display:block;font-size:16px;font-weight:600}
+.sw{position:relative;flex:none;width:52px;height:32px;border-radius:16px;background:#C7C7CC;transition:background-color .2s ease-out}
+.sw::after{content:"";position:absolute;left:2px;top:2px;width:28px;height:28px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s ease-out}
+.sw[aria-checked="true"]{background:var(--brand)}
+.sw[aria-checked="true"]::after{transform:translateX(20px)}
+.steps{list-style:none;margin:16px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.steps li{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:500;color:var(--mint)}
+.steps li::before{content:"";position:absolute;top:10px;left:50%;width:100%;height:3px;background:rgba(255,255,255,.3)}
+.steps li:last-child::before{display:none}
+.steps li.done::before{background:var(--lime)}
+.steps i{position:relative;display:flex;align-items:center;justify-content:center;width:22px;height:22px;box-sizing:border-box;border-radius:50%;border:3px solid #7FB596;background:#0A5F35;color:var(--ink)}
+.steps .done i{border:0;background:var(--lime)}
+.steps .now i{border-color:var(--lime);background:#0A5A32}
+.steps .now i::after{content:"";width:8px;height:8px;border-radius:50%;background:#fff}
+.steps .done,.steps .now{color:#fff}
+.steps .now{font-weight:700}
+.item{display:flex;align-items:center;gap:10px;padding:8px 0}
+.item+.item{border-top:1px solid var(--sep)}
+.item img{flex:none;width:52px;height:52px;object-fit:contain}
+.box{flex:none;width:44px;height:44px;display:flex;align-items:center;justify-content:center}
+.box i{display:flex;align-items:center;justify-content:center;width:28px;height:28px;box-sizing:border-box;border:2px solid #8E8E93;border-radius:9px;color:#fff}
+.box[aria-checked="true"] i{border-color:var(--brand);background:var(--brand)}
+.item.off b{text-decoration:line-through;color:var(--sec)}
+.link{min-height:44px;color:var(--brand);font-size:15px;font-weight:600}
+.link.warn{color:var(--warn)}
+.radio{flex:none;width:22px;height:22px;box-sizing:border-box;border:2px solid #8E8E93;border-radius:50%;display:flex;align-items:center;justify-content:center}
+.pick{display:flex;align-items:center;gap:12px;width:100%;min-height:54px;box-sizing:border-box;margin-bottom:8px;padding:8px 14px;border:1px solid #C7C7CC;border-radius:16px;background:#fff;font-weight:600}
+.pick.on{border:2px solid var(--brand);padding:7px 13px}
+.pick.on .radio{border-color:var(--brand)}
+.pick.on .radio::after{content:"";width:12px;height:12px;border-radius:50%;background:var(--brand)}
+.pick>span:first-child{flex:1}
+.tag{height:40px;padding:0 14px;border-radius:20px;background:var(--fill);font-size:15px;font-weight:600;white-space:nowrap}
+.tag.on{background:var(--brand);color:#fff}
+.fl{display:block;margin:12px 0 6px;font-size:14px;font-weight:600}
+.fi{display:block;width:100%;height:50px;box-sizing:border-box;padding:0 14px;border:1px solid #8E8E93;border-radius:14px;background:#fff;color:var(--ink);font-size:16px}
+textarea.fi{height:76px;padding:12px 14px;resize:none}
+.fi:focus{outline:2px solid var(--brand);outline-offset:-1px}
+.err{display:flex;align-items:center;gap:8px;margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--warnsoft);color:var(--warn);font-size:15px;font-weight:600}
+/* sheets, toast, call */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.sheet{position:absolute;left:0;right:0;bottom:0;max-height:92%;overflow-y:auto;box-sizing:border-box;padding:10px 20px 20px;border-radius:28px 28px 0 0;background:var(--bg)}
+.sheet.in{animation:rise .32s cubic-bezier(.2,.8,.2,1)}
+.scrim.in{animation:fade .2s ease-out}
+.grab{display:block;width:36px;height:5px;margin:0 auto 8px;border-radius:3px;background:#C7C7CC}
+#toast{position:absolute;left:20px;right:20px;top:14px;display:flex;justify-content:center;pointer-events:none}
+#toast span{padding:10px 16px;border-radius:22px;background:var(--ink);color:#fff;font-size:15px;font-weight:600;animation:fade .2s ease-out}
+.call{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;padding:56px 24px 40px;box-sizing:border-box;background:var(--night);color:#fff;text-align:center;animation:fade .2s ease-out}
+.call .av{width:104px;height:104px;border-radius:50%;background:#FDEFB8;color:var(--ink);display:flex;align-items:center;justify-content:center;font-size:36px}
+.cbtn{display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;color:var(--nsoft)}
+.cbtn i{display:flex;align-items:center;justify-content:center;width:68px;height:68px;border-radius:50%;background:#26332C;color:#fff}
+.cbtn.go i{background:#19A857}
+.cbtn.end i{background:#E5372B}
+.cbtn.on i{background:#fff;color:var(--ink)}
+/* chat */
+.msgs{display:flex;flex-direction:column;gap:8px;padding:14px 20px}
+.msg{max-width:78%;padding:9px 13px;border-radius:18px;background:#fff;font-size:16px;line-height:21px}
+.msg.me{align-self:flex-end;background:var(--brand);color:#fff}
+.msg.sys{align-self:center;max-width:90%;padding:4px 10px;background:none;color:var(--sec);font-size:13px;text-align:center}
+.live{position:relative;flex:none;width:12px;height:12px;border-radius:50%;background:#19A857}
+.live::after{content:"";position:absolute;inset:-6px;border-radius:50%;background:#19A857;opacity:.3;animation:pulse 1.6s ease-out infinite}
+.live.off{background:#8E8E93}
+.live.off::after{display:none}
+@keyframes rise{from{transform:translateY(100%)}to{transform:translateY(0)}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes pulse{from{transform:scale(.6);opacity:.5}to{transform:scale(1.4);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage"><div id="app"><div id="view"></div><div id="sheet"></div><div id="toast" aria-live="polite"></div><div id="call"></div></div></div>
+<script>
+const DATA = /*DATA*/;
+const ICONS = DATA.icons, P = DATA.prods;
+const FREE_FROM = 3000, FEE = 500;
+const STAGE = { new: 'New', packing: 'Packing', ready: 'Ready to go', onway: 'On the way', arrived: 'At the door', done: 'Delivered', declined: 'Passed on' };
+const STEP = { new: 0, packing: 1, ready: 1, onway: 2, arrived: 2, done: 4, declined: 0 };
+const QUICK = ['I’m on my way.', 'I’m downstairs.', 'I can’t find the entrance. Where should I go?', 'Running about 10 minutes late, sorry.'];
+
+// Sample data. In the real app the orders come from the shop's server.
+const S = {
+  screen: 'login', tab: 'orders', filter: 'new', oid: null, cid: null, back: 'home',
+  online: true, calls: true, share: true, sheet: null, sheetIn: false, sheetFor: null, pick: null, tags: {},
+  call: null, muted: false, loud: false, loginError: '', form: { sid: 'RK-1042', spw: 'demo1234' },
+  orders: [
+    { id: 'BQ-2051', name: 'Omar H.', area: 'JBR', addr: 'Sadaf 6, Apt 803', note: 'Leave it at the reception if I do not answer.', when: 'Now · by 7:05 pm', placed: '2 min ago', km: '2.4 km', stage: 'new', items: [['milk', 2], ['eggs', 1], ['loaf', 1], ['juice', 1]] },
+    { id: 'BQ-2050', name: 'Priya N.', area: 'Dubai Marina', addr: 'Marina Gate 2, Apt 2710', note: '', when: 'Today, 7:00 – 8:00 pm', placed: '9 min ago', km: '0.9 km', stage: 'new', items: [['tomato', 1], ['cucumber', 2], ['pepper', 1], ['cheese', 1], ['baguette', 2], ['water', 6]] },
+    { id: 'BQ-2049', name: 'Lina K.', area: 'Bluewaters', addr: 'Residences 5, Apt 402', note: 'Gate code 4471.', when: 'Now · by 6:50 pm', placed: '14 min ago', km: '3.1 km', stage: 'packing', items: [['strawberry', 2], ['yogurt', 4], ['donut', 1]], packed: { strawberry: true } },
+    { id: 'BQ-2048', name: 'Sara A.', area: 'Dubai Marina', addr: 'Marina Walk, Tower 4, Apt 1204', note: 'Call on arrival.', when: 'Now · by 6:10 pm', placed: '31 min ago', km: '1.8 km', stage: 'onway', items: [['banana', 1], ['apple', 1], ['avocado', 1]] },
+    { id: 'BQ-2046', name: 'Daniel R.', area: 'JLT', addr: 'Cluster D, Lake City Tower', note: '', when: 'Delivered 5:20 pm', placed: '', km: '4.0 km', stage: 'done', handover: 'Handed to customer', items: [['salmon', 1], ['steak', 1], ['orange', 1]] },
+    { id: 'BQ-2044', name: 'Mona S.', area: 'Dubai Marina', addr: 'Silverene Tower B, Apt 905', note: '', when: 'Delivered 4:05 pm', placed: '', km: '1.2 km', stage: 'done', handover: 'Left at the door', items: [['dates', 1], ['almonds', 1]] },
+  ],
+  chats: {
+    'BQ-2048': [['them', 'Hi, can you ring the bell at the side entrance?'], ['me', 'Sure, I’ll use the side entrance.']],
+    'BQ-2049': [['them', 'Please pick ripe strawberries if you can.']],
+    store: [['them', 'Rashid, two new orders are waiting for you.']],
+  },
+  unread: { 'BQ-2049': 1, store: 1 },
+};
+
+const $ = (s) => document.querySelector(s);
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const aed = (f) => 'AED ' + (f / 100).toFixed(2);
+const prod = (id) => P.find((p) => p.id === id);
+const order = (id) => S.orders.find((o) => o.id === id);
+const initials = (n) => n.split(' ').map((w) => w[0]).join('');
+const kept = (o) => o.items.filter(([id]) => !(o.gone && o.gone[id] === 'removed'));
+const pieces = (o) => kept(o).reduce((a, [, q]) => a + q, 0);
+const sum = (o) => { const s = kept(o).reduce((a, [id, q]) => a + prod((o.gone && o.gone[id]) || id).price * q, 0); return s + (s >= FREE_FROM ? 0 : FEE); };
+const handled = (o) => o.items.filter(([id]) => (o.packed && o.packed[id]) || (o.gone && o.gone[id])).length;
+const group = (o) => (o.stage === 'new' ? 'new' : o.stage === 'done' || o.stage === 'declined' ? 'done' : 'active');
+const unreadAll = () => Object.values(S.unread).reduce((a, b) => a + b, 0);
+const who = (cid) => (cid === 'store' ? 'Aisha · Store Manager' : order(cid).name);
+const ic = (name, size = 22, sw = 2, style = '') =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="${style}">${ICONS[name]}</svg>`;
+const chip = (o) => `<span class="st ${o.stage}">${STAGE[o.stage]}</span>` + (o.problem ? ` <span class="st problem">${ic('alert', 14, 2.4)} ${esc(o.problem)}</span>` : '');
+const sw = (action, on, label) => `<button class="sw" role="switch" aria-checked="${on}" aria-label="${label}" data-a="${action}"></button>`;
+const backBtn = () => `<button class="circle press" data-a="back" aria-label="Back">${ic('chev_left', 22, 2.4)}</button>`;
+const map = (route) => `<svg viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" style="display:block;width:100%;height:100%" role="img" aria-label="${route ? 'Map with your route to the customer' : 'Map with the customer address'}">
+  <rect width="350" height="200" fill="#ECEFE8"/>
+  <rect x="20" y="18" width="90" height="46" rx="10" fill="#CFE8D2"/><rect x="218" y="116" width="104" height="54" rx="10" fill="#CFE8D2"/><rect x="246" y="-12" width="140" height="62" rx="24" fill="#CFE3F2"/>
+  <g stroke="#fff" stroke-linecap="round" transform="rotate(-12 175 100)">
+    <path d="M-60 6H420M-60 74H420M-60 142H420" stroke-width="14"/><path d="M-60 40H420M-60 108H420M-60 176H420" stroke-width="8"/>
+    <path d="M18 -60V260M150 -60V260M282 -60V260" stroke-width="8"/><path d="M84 -60V260M216 -60V260M348 -60V260" stroke-width="14"/>
+  </g>
+  ${route ? `<path d="M70 52L140 40L165 94" fill="none" stroke="#0B6B3A" stroke-opacity=".35" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M165 94L182 128L252 114L273 144" fill="none" stroke="#0B6B3A" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="70" cy="52" r="8" fill="#fff" stroke="#0B6B3A" stroke-width="4"/>
+  <circle cx="165" cy="94" r="22" fill="#0B6B3A" fill-opacity=".2"/><circle cx="165" cy="94" r="14" fill="#fff"/><circle cx="165" cy="94" r="11" fill="#0B6B3A"/><circle cx="165" cy="94" r="4.5" fill="#fff"/>` : ''}
+  <path d="M273 144c-17-16-17-30-17-30a17 17 0 0 1 34 0s0 14-17 30z" fill="#0B0F0C"/><circle cx="273" cy="114" r="7" fill="#fff"/>
+</svg>`;
+
+/* ---------- screens ---------- */
+function login() {
+  return `<div class="hero" style="padding:28px 24px 26px;border-radius:0 0 32px 32px">
+    <div class="row" style="gap:8px"><span class="d" style="font-size:28px">baqala</span><span style="padding:3px 10px;border-radius:12px;background:var(--lime);color:var(--ink);font-size:14px;font-weight:700">Team</span></div>
+    <h1 class="d" style="margin-top:22px;max-width:230px;font-size:30px;line-height:35px">Pack it. Drive it. Done.</h1>
+    <p style="margin-top:8px;max-width:210px;color:var(--mint)">For riders and store staff.</p>
+    <img src="img/hero-bag.png" alt="" style="position:absolute;right:10px;bottom:6px;width:128px;height:120px;object-fit:contain">
+  </div>
+  <form class="scroll" data-a="login" style="padding:22px 24px 16px" novalidate>
+    <h2 class="d" style="font-size:22px;line-height:27px">Log in</h2>
+    <label class="fl" for="sid">Staff ID or mobile number</label>
+    <input class="fi" id="sid" type="text" autocomplete="username" placeholder="e.g. RK-1042" value="${esc(S.form.sid || '')}">
+    <label class="fl" for="spw">Password</label>
+    <div style="position:relative"><input class="fi" id="spw" type="password" autocomplete="current-password" placeholder="Your password" value="${esc(S.form.spw || '')}" style="padding-right:52px"><button type="button" data-a="pw" aria-label="Show or hide password" style="position:absolute;right:2px;top:1px;width:48px;height:48px;display:flex;align-items:center;justify-content:center;color:var(--sec)">${ic('eye', 20)}</button></div>
+    ${S.loginError ? `<div class="err" role="alert">${ic('alert', 18, 2.2)} ${S.loginError}</div>` : ''}
+    <button class="cta press" type="submit" style="margin-top:18px">Log In</button>
+    <div class="card" style="margin-top:18px;padding:14px 16px">
+      <div class="row" style="align-items:flex-start">${ic('shop', 22, 1.9, 'flex:none;margin-top:2px;color:var(--brand)')}<div><b style="font-weight:600">No account yet?</b><p class="sec" style="margin-top:2px;font-size:15px">Your store owner creates it in the dashboard and gives you the staff ID and password.</p></div></div>
+      <div class="row" style="align-items:flex-start;margin-top:12px">${ic('lock', 22, 1.9, 'flex:none;margin-top:2px;color:var(--brand)')}<div><b style="font-weight:600">Forgot your password?</b><p class="sec" style="margin-top:2px;font-size:15px">Ask your store owner to reset it. You cannot reset it yourself.</p></div></div>
+    </div>
+  </form>`;
+}
+
+function orders() {
+  const n = { new: 0, active: 0, done: 0 };
+  S.orders.forEach((o) => { n[group(o)] += 1; });
+  const list = S.orders.filter((o) => group(o) === S.filter);
+  const live = S.orders.find((o) => o.stage === 'onway');
+  const empty = { new: ['No new orders', 'New orders show up here as soon as a customer has paid.'], active: ['Nothing in progress', 'Confirm a new order to start packing.'], done: ['No deliveries yet today', 'Finished orders are listed here.'] }[S.filter];
+  return `<div class="hero">
+    <div class="row" style="justify-content:space-between">
+      <div><div style="font-size:13px;color:var(--mint)">baqala Marina · Shift until 10:00 pm</div><h1 class="d" style="font-size:28px;line-height:33px">Hello, Rashid</h1></div>
+      <span class="circle d" style="background:#FDEFB8;font-size:16px">RK</span>
+    </div>
+    <div class="row" style="margin-top:14px;min-height:48px;padding:0 6px 0 14px;border-radius:16px;background:rgba(255,255,255,.14)">
+      <span class="live ${S.online ? '' : 'off'}"></span><span style="flex:1;font-size:15px;font-weight:600">${S.online ? 'Online · you receive new orders' : 'Offline · no new orders'}</span>${sw('online', S.online, 'Receive new orders')}
+    </div>
+  </div>
+  <div class="scroll" data-s="orders-${S.filter}" style="padding:14px 20px 16px">
+    ${live ? `<button class="row press" data-a="open" data-v="${live.id}" style="width:100%;box-sizing:border-box;margin-bottom:12px;padding:10px 14px;border-radius:16px;background:var(--soft);color:var(--brand);font-size:15px;font-weight:600"><span class="live ${S.share ? '' : 'off'}"></span><span style="flex:1">${S.share ? 'Sharing live location' : 'Location sharing paused'} · #${live.id}</span>${ic('chev_right', 18, 2.2)}</button>` : ''}
+    <div class="seg" role="group" aria-label="Filter orders">${[['new', 'New'], ['active', 'Active'], ['done', 'Done']].map(([id, label]) => `<button class="${S.filter === id ? 'on' : ''}" data-a="filter" data-v="${id}" aria-pressed="${S.filter === id}">${label} (${n[id]})</button>`).join('')}</div>
+    <div style="margin-top:14px">${list.length ? list.map((o) => `<button class="card ocard press" data-a="open" data-v="${o.id}">
+      <span class="row" style="justify-content:space-between"><b class="d" style="font-size:18px">#${o.id}</b><span>${chip(o)}</span></span>
+      <span class="kv" style="color:var(--ink);font-weight:600">${ic('user', 18)} ${o.name} · ${o.area}</span>
+      <span class="kv">${ic('clock', 18)} ${o.when}</span>
+      <span class="kv">${ic('basket', 18)} ${pieces(o)} items · ${aed(sum(o))} · ${o.km}</span>
+    </button>`).join('') : `<div class="card" style="padding:24px 20px;text-align:center">${ic('box', 32, 1.8, 'color:var(--brand)')}<b style="display:block;margin-top:8px;font-size:17px">${empty[0]}</b><p class="sec" style="margin-top:4px;font-size:15px">${empty[1]}</p></div>`}</div>
+  </div>`;
+}
+
+function chats() {
+  const ids = ['store'].concat(S.orders.filter((o) => group(o) === 'active' || S.chats[o.id]).map((o) => o.id));
+  return `<div class="scroll" data-s="chats" style="padding:20px 20px 16px">
+    <h1 class="d" style="font-size:34px;line-height:40px;margin-bottom:12px">Chats</h1>
+    <div class="card" style="padding:0 14px">${ids.map((id) => {
+      const last = (S.chats[id] || []).slice(-1)[0];
+      return `<button class="opt" style="min-height:68px" data-a="chat" data-v="${id}">
+        <span class="circle ${id === 'store' ? 'soft' : ''} d" style="flex:none;${id === 'store' ? '' : 'background:#FDEFB8;'}font-size:15px">${id === 'store' ? ic('shop', 22, 1.9) : initials(order(id).name)}</span>
+        <span><b>${who(id)}</b><small style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px">${id === 'store' ? '' : '#' + id + ' · '}${last ? esc(last[1]) : 'No messages yet'}</small></span>
+        ${S.unread[id] ? `<span class="dot" style="position:static">${S.unread[id]}</span>` : ic('chev_right', 18, 2.2, 'flex:none;color:#8E8E93')}
+      </button>`;
+    }).join('')}</div>
+    <p class="sec" style="margin-top:12px;font-size:14px">A chat with a customer opens with the order and closes one hour after delivery.</p>
+  </div>`;
+}
+
+function profile() {
+  const doneToday = S.orders.filter((o) => o.stage === 'done').length;
+  const toggle = (icon, title, sub, action, on) => `<div class="opt">${ic(icon, 24, 1.9)}<span><b>${title}</b><small>${sub}</small></span>${sw(action, on, title)}</div>`;
+  return `<div class="scroll" data-s="profile" style="padding:20px 20px 16px">
+    <h1 class="d" style="font-size:34px;line-height:40px;margin-bottom:12px">Profile</h1>
+    <div class="card row" style="padding:16px"><span class="circle d" style="width:56px;height:56px;background:#FDEFB8;font-size:20px">RK</span>
+      <div style="flex:1"><b style="display:block;font-size:18px;font-weight:600">Rashid K.</b><span class="sec" style="font-size:15px">Rider and packer · baqala Marina</span></div></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px">
+      <div class="card" style="padding:14px 16px"><span class="d" style="font-size:28px">${doneToday}</span><div class="sec" style="font-size:14px">deliveries today</div></div>
+      <div class="card" style="padding:14px 16px"><span class="d" style="font-size:28px">2–10 pm</span><div class="sec" style="font-size:14px">today’s shift</div></div>
+    </div>
+    <div class="card" style="margin-top:12px;padding:0 14px">
+      ${toggle('bell', 'Receive new orders', S.online ? 'You are online' : 'You are offline', 'online', S.online)}
+      ${toggle('pin', 'Share location while driving', S.share ? 'Customers follow their order live' : 'Customers cannot see where you are', 'share', S.share)}
+      ${toggle('phone', 'Calls from customers', S.calls ? 'Through the app, your number stays hidden' : 'Customers can only write to you', 'calls', S.calls)}
+    </div>
+    <div class="card" style="margin-top:12px;padding:14px 16px">
+      <div class="row" style="justify-content:space-between"><span class="sec">Staff ID</span><b style="font-weight:600">${esc(S.form.sid || 'RK-1042')}</b></div>
+      <p class="sec" style="margin-top:8px;font-size:14px">Your account is managed by the store owner in the dashboard. Ask them to change your name, phone number or password.</p>
+      <button class="cta ghost press" style="margin-top:12px" data-a="logout">${ic('logout', 20)} Log Out</button>
+    </div>
+    <div class="card" style="margin-top:12px;padding:14px 16px">
+      <b style="font-size:15px">Prototype: try what happens when</b>
+      <button class="cta ghost press" style="margin-top:10px;height:48px" data-a="demoOrder">${ic('bell', 20)} A new order comes in</button>
+      <button class="cta ghost press" style="margin-top:8px;height:48px" data-a="demoCall">${ic('phone', 20)} A customer calls you</button>
+    </div>
+  </div>`;
+}
+
+function itemRow(o, [id, q], checklist) {
+  const p = prod(id), gone = o.gone && o.gone[id], packed = o.packed && o.packed[id];
+  const swap = gone && gone !== 'removed' ? prod(gone) : null;
+  const shown = swap || p;
+  return `<div class="item ${gone === 'removed' ? 'off' : ''}">
+    ${checklist ? (gone ? `<span class="box">${ic(swap ? 'check' : 'x', 20, 2.6, 'color:' + (swap ? 'var(--brand)' : 'var(--warn)'))}</span>` : `<button class="box" role="checkbox" aria-checked="${!!packed}" aria-label="${p.name} packed" data-a="tick" data-v="${id}"><i>${packed ? ic('check', 18, 3) : ''}</i></button>`) : ''}
+    <img src="img/prod-${shown.id}.jpg" alt="">
+    <div style="flex:1;min-width:0"><b style="display:block;font-weight:600">${q} × ${shown.name}</b><small class="sec" style="font-size:13px">${shown.unit}${swap ? ' · replaces ' + p.name : ''}${gone === 'removed' ? ' · removed, customer informed' : ''}</small></div>
+    ${checklist && !gone && !packed ? `<button class="link warn" data-a="missing" data-v="${id}" aria-label="${p.name} is not available">Missing</button>` : ''}
+  </div>`;
+}
+
+function orderScreen() {
+  const o = order(S.oid), step = STEP[o.stage], st = o.stage;
+  const steps = ['Confirm', 'Pack', 'Deliver', 'Done'];
+  const customer = `<div class="card" style="padding:14px 16px">
+    <div class="row"><span class="circle d" style="background:#FDEFB8;font-size:15px">${initials(o.name)}</span>
+      <div style="flex:1;min-width:0"><b style="display:block;font-size:17px;font-weight:600">${o.name}</b><span class="sec" style="font-size:14px">${o.when}</span></div>
+      <button class="circle soft press" data-a="chat" data-v="${o.id}" aria-label="Chat with ${o.name}">${ic('chat', 20)}${S.unread[o.id] ? `<span class="dot">${S.unread[o.id]}</span>` : ''}</button>
+      <button class="circle soft press" data-a="dial" data-v="${o.id}" aria-label="Call ${o.name}">${ic('phone', 20)}</button></div>
+    <div class="kv" style="align-items:flex-start;color:var(--ink)">${ic('pin', 18, 2, 'margin-top:1px')}<span>${o.addr}, ${o.area} · ${o.km}</span></div>
+    ${o.note ? `<div class="kv" style="align-items:flex-start">${ic('tag', 18, 2, 'margin-top:1px')}<span>“${esc(o.note)}”</span></div>` : ''}
+  </div>`;
+  const itemsCard = (checklist) => `<h2 class="d sect">Items (${pieces(o)})${checklist ? ` <span class="sec" style="font-family:var(--body);font-size:14px;font-weight:600;letter-spacing:0">· ${handled(o)} of ${o.items.length} products done</span>` : ''}</h2>
+    <div class="card" style="padding:4px 14px 4px ${checklist ? '4px' : '14px'}">${o.items.map((it) => itemRow(o, it, checklist)).join('')}</div>
+    <div class="row" style="justify-content:space-between;margin-top:10px;padding:0 4px;font-size:15px"><span class="sec">Paid online, incl. delivery</span><b>${aed(sum(o))}</b></div>`;
+  const problem = `<button class="link warn row" style="margin-top:8px;gap:6px" data-a="problem">${ic('alert', 18, 2.2)} Report a Problem</button>`;
+  let body = '', bar = '';
+  if (st === 'new') {
+    body = customer + itemsCard(false);
+    bar = `<button class="cta press" data-a="confirm">Confirm Order</button><button class="link" style="display:block;width:100%;text-align:center;margin-top:4px;color:var(--sec)" data-a="decline">I Can’t Take This Order</button>`;
+  } else if (st === 'packing') {
+    const all = handled(o) === o.items.length;
+    body = itemsCard(true) + `<div style="margin-top:14px">${customer}</div>` + problem;
+    bar = `<button class="cta press" data-a="packed"${all ? '' : ' disabled'}>${ic('check', 20, 2.6)} Packed, Ready to Go</button>${all ? '' : '<p class="sec" style="margin-top:8px;text-align:center;font-size:14px">Tick every item first, or mark it as not available.</p>'}`;
+  } else if (st === 'ready') {
+    body = `<div class="card row" style="padding:14px 16px;background:var(--soft)">${ic('check', 24, 2.6, 'flex:none;color:var(--brand)')}<div><b style="display:block;font-weight:600">${pieces(o)} items packed</b><span class="sec" style="font-size:14px">Take the bag and start when you leave the store.</span></div></div>
+      <div style="margin-top:12px">${customer}</div>
+      <div style="height:150px;margin-top:12px;border-radius:20px;overflow:hidden">${map(false)}</div>` + problem;
+    bar = `<button class="cta press" data-a="start">${ic('nav', 20)} Start Delivery</button><p class="sec" style="margin-top:8px;text-align:center;font-size:14px">${S.share ? 'Your live location is shared with the customer while you drive.' : 'Location sharing is off. The customer will not see you on the map.'}</p>`;
+  } else if (st === 'onway') {
+    body = `<div style="position:relative;height:190px;border-radius:20px;overflow:hidden">${map(true)}<span style="position:absolute;left:10px;bottom:10px;padding:5px 11px;border-radius:14px;background:#fff;font-size:13px;font-weight:600">${o.km} · about 8 min</span>
+        <button class="press" data-a="maps" style="position:absolute;right:10px;bottom:10px;display:flex;align-items:center;gap:6px;height:44px;padding:0 14px;border-radius:22px;background:var(--ink);color:#fff;font-size:15px;font-weight:600">${ic('nav', 18)} Navigate</button></div>
+      <div class="card row" style="margin-top:12px;padding:12px 14px 12px 16px"><span class="live ${S.share ? '' : 'off'}"></span>
+        <div style="flex:1"><b style="display:block;font-weight:600">${S.share ? 'Sharing live location' : 'Location sharing paused'}</b><span class="sec" style="font-size:14px">${S.share ? o.name.split(' ')[0] + ' sees you on the map until you deliver.' : 'The customer cannot see where you are.'}</span></div>${sw('share', S.share, 'Share live location')}</div>
+      <div style="margin-top:12px">${customer}</div>` + problem;
+    bar = `<button class="cta press" data-a="arrive">I’ve Arrived</button>`;
+  } else if (st === 'arrived') {
+    const pick = (label) => `<button class="pick ${S.pick === label ? 'on' : ''}" role="radio" aria-checked="${S.pick === label}" data-a="pick" data-v="${label}"><span>${label}</span><span class="radio"></span></button>`;
+    body = customer + `<h2 class="d sect">How did the handover go?</h2>
+      <div role="radiogroup" aria-label="Handover">${pick('Handed to customer')}${pick('Left at the door')}${pick('Customer not reachable')}</div>
+      <label class="fl" for="hnote">Note for the store (optional)</label><textarea class="fi" id="hnote" placeholder="e.g. left with the concierge">${esc(S.form.hnote || '')}</textarea>`;
+    bar = S.pick === 'Customer not reachable'
+      ? `<button class="cta warn press" data-a="unreachable">${ic('alert', 20, 2.2)} Report and Return to Store</button>`
+      : `<button class="cta press" data-a="complete"${S.pick ? '' : ' disabled'}>Complete Delivery</button>${S.pick ? '' : '<p class="sec" style="margin-top:8px;text-align:center;font-size:14px">Choose how the order was handed over.</p>'}`;
+  } else if (st === 'done') {
+    const tags = ['All good', 'Address hard to find', 'Long wait at the door', 'Customer was unhappy', 'Bag or item damaged'];
+    body = `<div class="card" style="padding:20px;text-align:center"><span class="circle" style="margin:0 auto;width:56px;height:56px;background:var(--lime)">${ic('check', 28, 2.8)}</span>
+        <h2 class="d" style="margin-top:10px;font-size:22px">${o.when}</h2><p class="sec" style="margin-top:2px">${o.handover || 'Delivered'} · ${o.name}</p></div>
+      ${o.feedback ? `<div class="card row" style="margin-top:12px;padding:14px 16px">${ic('check', 22, 2.6, 'flex:none;color:var(--brand)')}<div><b style="display:block;font-weight:600">Feedback sent to the store</b><span class="sec" style="font-size:14px">${esc(o.feedback)}</span></div></div>` : `<h2 class="d sect">Anything to report?</h2>
+      <div class="row" style="flex-wrap:wrap;gap:8px" role="group" aria-label="Feedback">${tags.map((t) => `<button class="tag ${S.tags[t] ? 'on' : ''}" aria-pressed="${!!S.tags[t]}" data-a="tagf" data-v="${t}">${t}</button>`).join('')}</div>
+      <label class="fl" for="fnote">Note (optional)</label><textarea class="fi" id="fnote" placeholder="What should the store know?">${esc(S.form.fnote || '')}</textarea>
+      <button class="cta ghost press" style="margin-top:12px" data-a="feedback">Send Feedback</button>`}
+      ${itemsCard(false)}`;
+    bar = `<button class="cta press" data-a="back">Back to Orders</button>`;
+  } else {
+    body = `<div class="card" style="padding:20px;text-align:center"><b style="font-size:17px">You passed this order on</b><p class="sec" style="margin-top:4px">The store assigns it to someone else.</p></div>`;
+    bar = `<button class="cta press" data-a="back">Back to Orders</button>`;
+  }
+  return `<div class="hero">
+    <div style="display:grid;grid-template-columns:1fr auto 1fr;align-items:center">${backBtn()}<h1 class="d" style="font-size:20px;line-height:25px">#${o.id}</h1><span style="justify-self:end">${chip({ stage: o.stage })}</span></div>
+    ${o.problem ? `<div style="margin-top:10px;text-align:center"><span class="st problem">${ic('alert', 14, 2.4)} ${esc(o.problem)} · store informed</span></div>` : ''}
+    ${st === 'declined' ? '' : `<ol class="steps" aria-label="Progress">${steps.map((s, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}"${i === step ? ' aria-current="step"' : ''}><i>${i < step ? ic('check', 13, 3.4) : ''}</i>${s}</li>`).join('')}</ol>`}
+  </div>
+  <div class="scroll" data-s="order-${o.id}-${st}" style="padding:14px 20px 16px">${body}</div>
+  <div class="bar">${bar}</div>`;
+}
+
+function chatScreen() {
+  const id = S.cid, list = S.chats[id] || [];
+  return `<div class="row" style="flex:none;padding:14px 20px;background:#fff;border-bottom:1px solid var(--sep)">
+    <button class="circle press" style="background:var(--bg)" data-a="back" aria-label="Back">${ic('chev_left', 22, 2.4)}</button>
+    <div style="flex:1;min-width:0"><h1 style="font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${who(id)}</h1><span class="sec" style="font-size:13px">${id === 'store' ? 'baqala Marina' : 'Order #' + id + ' · ' + STAGE[order(id).stage]}</span></div>
+    ${id === 'store' ? '' : `<button class="circle soft press" data-a="dial" data-v="${id}" aria-label="Call ${who(id)}">${ic('phone', 20)}</button>`}
+  </div>
+  <div class="scroll" id="msgs"><div class="msgs">${list.length ? list.map(([from, text]) => `<div class="msg ${from === 'me' ? 'me' : from === 'sys' ? 'sys' : ''}">${esc(text)}</div>`).join('') : '<div class="msg sys">No messages yet. Say hello.</div>'}</div></div>
+  <div style="flex:none;background:#fff;border-top:1px solid var(--sep)">
+    ${id === 'store' ? '' : `<div class="hscroll" style="gap:8px;padding:10px 20px 0">${QUICK.map((q, i) => `<button class="tag press" style="flex:none" data-a="quick" data-v="${i}">${q}</button>`).join('')}</div>`}
+    <form class="row" data-a="send" style="gap:8px;padding:10px 20px 14px"><input class="fi" id="draft" type="text" placeholder="Write a message" aria-label="Message" autocomplete="off" style="flex:1;border-radius:25px"><button class="circle press" type="submit" style="background:var(--brand);color:#fff" aria-label="Send">${ic('send', 20)}</button></form>
+  </div>`;
+}
+
+const tabbar = () => `<nav class="tabbar" aria-label="Main">${[['orders', 'box', 'Orders'], ['chats', 'chat', 'Chats'], ['profile', 'user', 'Profile']]
+  .map(([id, icon, label]) => `<button class="tab ${S.tab === id ? 'on' : ''}" data-a="tab" data-v="${id}"${S.tab === id ? ' aria-current="page"' : ''}><i>${ic(icon, 24, S.tab === id ? 2.2 : 1.8)}${id === 'chats' && unreadAll() ? `<span class="dot">${unreadAll()}</span>` : ''}</i>${label}</button>`).join('')}</nav>`;
+
+function view() {
+  if (S.screen === 'login') return login();
+  if (S.screen === 'order') return orderScreen();
+  if (S.screen === 'chat') return chatScreen();
+  return ({ orders, chats, profile }[S.tab])() + tabbar();
+}
+
+/* ---------- sheets and call ---------- */
+function sheet() {
+  if (!S.sheet) return '';
+  const pick = (label) => `<button class="pick ${S.pick === label ? 'on' : ''}" role="radio" aria-checked="${S.pick === label}" data-a="pick" data-v="${label}"><span>${label}</span><span class="radio"></span></button>`;
+  let title = '', body = '';
+  if (S.sheet === 'missing') {
+    const p = prod(S.sheetFor), alt = P.find((x) => x.cat === p.cat && x.id !== p.id && !order(S.oid).items.some(([id]) => id === x.id));
+    title = `${p.name} not available?`;
+    body = `<p class="sec" style="margin-bottom:14px;font-size:15px">The customer gets a message either way.</p>
+      <button class="cta press" data-a="replace" data-v="${alt.id}">Replace with ${alt.name}</button>
+      <button class="cta ghost press" style="margin-top:10px" data-a="remove">Remove and Refund ${aed(p.price)}</button>`;
+  } else if (S.sheet === 'decline') {
+    title = 'Why can’t you take it?';
+    body = `<div role="radiogroup" aria-label="Reason" style="margin-top:8px">${['On another delivery', 'My shift is ending', 'Vehicle problem', 'Other reason'].map(pick).join('')}</div>
+      <button class="cta press" style="margin-top:8px" data-a="declineSend"${S.pick ? '' : ' disabled'}>Pass Order to the Store</button>`;
+  } else {
+    title = 'Report a Problem';
+    body = `<div role="radiogroup" aria-label="Problem" style="margin-top:8px">${['Customer not reachable', 'Address not found', 'Running late', 'Vehicle problem', 'Something else'].map(pick).join('')}</div>
+      <label class="fl" for="pnote">What happened? (optional)</label><textarea class="fi" id="pnote" placeholder="A short note helps the store">${esc(S.form.pnote || '')}</textarea>
+      <button class="cta press" style="margin-top:12px" data-a="problemSend"${S.pick ? '' : ' disabled'}>Send to the Store</button>`;
+  }
+  return `<div class="scrim ${S.sheetIn ? 'in' : ''}" data-a="closeSheet"></div><div class="sheet ${S.sheetIn ? 'in' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <span class="grab"></span>
+    <div class="row" style="justify-content:space-between"><h2 class="d" style="font-size:22px;line-height:27px">${title}</h2><button class="circle" style="background:var(--fill);color:var(--sec)" data-a="closeSheet" aria-label="Close">${ic('x', 16, 2.4)}</button></div>
+    ${body}</div>`;
+}
+
+function callView() {
+  const c = S.call;
+  if (!c) return '';
+  const o = order(c.oid);
+  const status = c.state === 'incoming' ? 'Incoming call' : c.state === 'outgoing' ? 'Calling…' : '0:00';
+  return `<div class="call" role="dialog" aria-modal="true" aria-label="Call with ${o.name}">
+    <div style="font-size:15px;color:var(--nsoft)">baqala call · your number stays hidden</div>
+    <div class="av d" style="margin-top:36px">${initials(o.name)}</div>
+    <h2 class="d" style="margin-top:18px;font-size:30px">${o.name}</h2>
+    <div id="calltime" aria-live="polite" style="margin-top:4px;font-size:17px;color:var(--nsoft)">${status}</div>
+    <div style="margin-top:14px"><span class="st onway">Order #${o.id} · ${STAGE[o.stage]}</span></div>
+    <div style="flex:1"></div>
+    ${c.state === 'incoming'
+      ? `<div class="row" style="gap:72px"><button class="cbtn end" data-a="hangup"><i>${ic('phone', 28, 2, 'transform:rotate(135deg)')}</i>Decline</button><button class="cbtn go" data-a="answer"><i>${ic('phone', 28)}</i>Accept</button></div>`
+      : `<div class="row" style="gap:28px"><button class="cbtn ${S.muted ? 'on' : ''}" aria-pressed="${S.muted}" data-a="mute"><i>${ic('mic_off', 26)}</i>Mute</button><button class="cbtn end" data-a="hangup"><i>${ic('phone', 28, 2, 'transform:rotate(135deg)')}</i>End</button><button class="cbtn ${S.loud ? 'on' : ''}" aria-pressed="${S.loud}" data-a="loud"><i>${ic('speaker', 26)}</i>Speaker</button></div>`}
+  </div>`;
+}
+
+/* ---------- drawing and actions ---------- */
+let toastTimer = 0, callTimer = 0;
+function toast(text) {
+  $('#toast').innerHTML = `<span>${esc(text)}</span>`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').innerHTML = ''; }, 2600);
+}
+
+function render(what = 'view') {
+  const keep = {};
+  document.querySelectorAll('[data-s]').forEach((el) => { keep[el.dataset.s] = el.scrollTop; });
+  if (what !== 'sheet') $('#view').innerHTML = view();
+  if (what !== 'view') $('#sheet').innerHTML = sheet();
+  $('#view').inert = !!S.sheet || !!S.call;
+  document.querySelectorAll('[data-s]').forEach((el) => { if (keep[el.dataset.s]) el.scrollTop = keep[el.dataset.s]; });
+  const msgs = $('#msgs');
+  if (msgs) msgs.scrollTop = msgs.scrollHeight;
+  S.sheetIn = false;
+}
+const renderCall = () => { $('#call').innerHTML = callView(); $('#view').inert = !!S.sheet || !!S.call; };
+const openSheet = (name, forId) => { S.sheet = name; S.sheetFor = forId || null; S.pick = null; S.sheetIn = true; render('sheet'); };
+const closeSheet = () => { S.sheet = null; S.pick = null; render('all'); };
+const say = (cid, from, text) => { (S.chats[cid] = S.chats[cid] || []).push([from, text]); };
+const go = (o, stage) => { o.stage = stage; if (group(o) !== 'new') S.filter = group(o); };
+
+function sendMessage(text) {
+  const id = S.cid;
+  say(id, 'me', text);
+  render();
+  // Stand-in for the other person so the chat can be tried out.
+  setTimeout(() => {
+    say(id, 'them', id === 'store' ? 'Got it, thanks.' : 'Okay, thank you!');
+    if (S.screen === 'chat' && S.cid === id) render(); else { S.unread[id] = (S.unread[id] || 0) + 1; if (S.screen !== 'login') render(); }
+  }, 1400);
+}
+
+function startCall(oid, state) {
+  S.call = { oid, state, t: 0 }; S.muted = false; S.loud = false;
+  renderCall();
+  clearInterval(callTimer); clearTimeout(callTimer);
+  if (state === 'outgoing') callTimer = setTimeout(() => { if (S.call) actions.answer(); }, 1800);
+}
+
+const actions = {
+  login: () => {
+    if (!(S.form.sid || '').trim() || !(S.form.spw || '').trim()) { S.loginError = 'Enter your staff ID and your password.'; render(); return; }
+    S.loginError = ''; S.screen = 'home'; S.tab = 'orders'; render();
+  },
+  pw: () => { const f = $('#spw'); f.type = f.type === 'password' ? 'text' : 'password'; },
+  logout: () => { S.screen = 'login'; S.form.spw = ''; render(); },
+  tab: (v) => { S.tab = v; render(); },
+  filter: (v) => { S.filter = v; render(); },
+  online: () => { S.online = !S.online; render(); toast(S.online ? 'You are online' : 'You are offline'); },
+  share: () => { S.share = !S.share; render(); toast(S.share ? 'Live location is shared' : 'Location sharing paused'); },
+  calls: () => { S.calls = !S.calls; render(); },
+  open: (v) => { S.oid = v; S.pick = null; S.tags = {}; S.screen = 'order'; render(); },
+  back: () => {
+    if (S.screen === 'chat' && S.back === 'order') S.screen = 'order'; else S.screen = 'home';
+    render();
+  },
+  confirm: () => { const o = order(S.oid); go(o, 'packing'); say(o.id, 'sys', 'You confirmed the order. The customer was informed.'); render(); toast('Order confirmed'); },
+  decline: () => openSheet('decline'),
+  declineSend: () => { const o = order(S.oid); o.stage = 'declined'; say('store', 'me', `I can’t take #${o.id}: ${S.pick}.`); S.sheet = null; S.pick = null; S.screen = 'home'; S.filter = 'new'; render('all'); toast('Order passed back to the store'); },
+  tick: (v) => { const o = order(S.oid); o.packed = o.packed || {}; if (o.packed[v]) delete o.packed[v]; else o.packed[v] = true; render(); },
+  missing: (v) => openSheet('missing', v),
+  replace: (v) => { const o = order(S.oid), p = prod(S.sheetFor); o.gone = o.gone || {}; o.gone[S.sheetFor] = v; say(o.id, 'me', `${p.name} is out of stock. I packed ${prod(v).name} instead. Tell me if that is not okay.`); closeSheet(); toast('Customer informed'); },
+  remove: () => { const o = order(S.oid), p = prod(S.sheetFor); o.gone = o.gone || {}; o.gone[S.sheetFor] = 'removed'; say(o.id, 'me', `${p.name} is out of stock. I removed it and you get ${aed(p.price)} back.`); closeSheet(); toast('Customer informed'); },
+  packed: () => { go(order(S.oid), 'ready'); render(); toast('Marked as packed'); },
+  start: () => { const o = order(S.oid); go(o, 'onway'); say(o.id, 'sys', 'You started the delivery.' + (S.share ? ' Live location is shared.' : '')); render(); },
+  maps: () => toast('Opens the route in your maps app'),
+  arrive: () => { const o = order(S.oid); go(o, 'arrived'); S.pick = null; say(o.id, 'sys', 'You arrived at the address.'); render(); },
+  pick: (v) => { S.pick = v; render('all'); },
+  complete: () => { const o = order(S.oid); o.handover = S.pick + (S.form.hnote ? ' · ' + S.form.hnote : ''); o.when = 'Delivered just now'; go(o, 'done'); S.form.hnote = ''; S.pick = null; render(); toast('Delivery completed'); },
+  unreachable: () => { const o = order(S.oid); o.problem = 'Customer not reachable'; o.handover = 'Not delivered · returned to store'; o.when = 'Returned to store'; say('store', 'me', `#${o.id}: customer not reachable. I’m bringing the order back.`); go(o, 'done'); S.pick = null; render(); toast('Sent to the store'); },
+  problem: () => openSheet('problem'),
+  problemSend: () => { const o = order(S.oid); o.problem = S.pick; say('store', 'me', `#${o.id}: ${S.pick}.` + (S.form.pnote ? ' ' + S.form.pnote : '')); S.form.pnote = ''; closeSheet(); toast('Sent to the store'); },
+  tagf: (v) => { if (S.tags[v]) delete S.tags[v]; else S.tags[v] = true; render(); },
+  feedback: () => {
+    const o = order(S.oid), parts = Object.keys(S.tags).concat(S.form.fnote ? [S.form.fnote] : []);
+    if (!parts.length) { toast('Pick a point or write a note first'); return; }
+    o.feedback = parts.join(' · '); S.tags = {}; S.form.fnote = ''; render(); toast('Feedback sent to the store');
+  },
+  chat: (v) => { S.back = S.screen === 'order' ? 'order' : 'home'; S.cid = v; delete S.unread[v]; S.screen = 'chat'; render(); },
+  quick: (v) => sendMessage(QUICK[Number(v)]),
+  send: () => { const f = $('#draft'); const text = f.value.trim(); if (text) sendMessage(text); },
+  dial: (v) => startCall(v, 'outgoing'),
+  answer: () => {
+    S.call.state = 'active'; renderCall();
+    clearTimeout(callTimer);
+    callTimer = setInterval(() => { if (!S.call) return; S.call.t += 1; const el = $('#calltime'); if (el) el.textContent = Math.floor(S.call.t / 60) + ':' + String(S.call.t % 60).padStart(2, '0'); }, 1000);
+  },
+  mute: () => { S.muted = !S.muted; const t = S.call.t; renderCall(); $('#calltime').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); },
+  loud: () => { S.loud = !S.loud; const t = S.call.t; renderCall(); $('#calltime').textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); },
+  hangup: () => { const was = S.call.state; clearInterval(callTimer); clearTimeout(callTimer); S.call = null; renderCall(); toast(was === 'incoming' ? 'Call declined' : 'Call ended'); },
+  closeSheet,
+  demoOrder: () => {
+    if (!S.online) { toast('You are offline. Go online to receive orders.'); return; }
+    const n = 2052 + S.orders.filter((o) => Number(o.id.slice(3)) > 2051).length;
+    S.orders.unshift({ id: 'BQ-' + n, name: 'Yusuf M.', area: 'Dubai Marina', addr: 'Princess Tower, Apt 5106', note: '', when: 'Now · by 7:20 pm', placed: 'just now', km: '1.1 km', stage: 'new', items: [['dates', 1], ['pistachios', 1], ['can', 4]] });
+    S.tab = 'orders'; S.filter = 'new'; render(); toast('New order #BQ-' + n);
+  },
+  demoCall: () => {
+    if (!S.calls) { toast('Calls from customers are switched off'); return; }
+    const o = S.orders.find((x) => x.stage === 'onway') || S.orders.find((x) => group(x) === 'active') || S.orders[0];
+    startCall(o.id, 'incoming');
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-a]');
+  if (!el || el.tagName === 'FORM' || el.disabled) return;
+  if (actions[el.dataset.a]) actions[el.dataset.a](el.dataset.v, el);
+});
+document.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const a = e.target.dataset.a;
+  if (actions[a]) actions[a]();
+});
+document.addEventListener('input', (e) => { const el = e.target; if (el.id && el.id !== 'draft') S.form[el.id] = el.value; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && S.sheet && !S.call) closeSheet(); });
+render('all');
+</script>
+</body>
+</html>
