@@ -18,10 +18,6 @@ on:
       - ".github/workflows/build-apps.yml"
   workflow_dispatch:
 
-concurrency:
-  group: build-apps-${{ github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
@@ -79,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [customer-app]
+        app: [customer-app, driver-app]
     defaults:
       run:
         working-directory: ${{ matrix.app }}/flutter
@@ -109,6 +105,8 @@ jobs:
         include:
           - app: customer-app
             file: baqala-customer
+          - app: driver-app
+            file: baqala-team
     defaults:
       run:
         working-directory: ${{ matrix.app }}/flutter
@@ -162,7 +160,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [customer-app]
+        app: [customer-app, driver-app]
     defaults:
       run:
         working-directory: ${{ matrix.app }}/flutter

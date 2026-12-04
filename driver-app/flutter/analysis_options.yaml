@@ -1,0 +1,4 @@
+# Analyzer settings, kept minimal on purpose.
+analyzer:
+  errors:
+    deprecated_member_use: ignore
