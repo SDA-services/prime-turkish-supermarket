@@ -56,17 +56,18 @@ python3 build.py
 - **GitHub** ist der Ablageort für den Code. Hier liegt alles.
 - **Flutter** ist kein Ablageort, sondern das Werkzeug, mit dem aus dem Code die Apps für iPhone und Android gebaut werden. Zu Flutter wird nichts hochgeladen.
 - **Bauen** kann man auf zwei Wegen, beide holen sich den Code von GitHub:
+  - automatisch auf GitHub bei jeder Änderung (Android-Testdatei und iPhone-Prüfung), siehe oben
   - auf dem eigenen Windows-Rechner (Android), siehe `customer-app/flutter/README.md`
-  - über einen Cloud-Dienst mit gemieteten Macs (nötig für die iPhone-App), der direkt mit diesem Repository verbunden wird
 - **Cloudflare** kann mit demselben Repository verbunden werden, um Webseiten daraus zu veröffentlichen (Prototypen, später das Dashboard).
 
 ## Was noch fehlt
 
-- Flutter-Code für die Fahrer-App
-- Entscheidung, womit das Dashboard gebaut wird (Web-Anwendung oder Flutter)
-- Ein gemeinsamer Server mit Datenbank, damit Bestellungen, Bestand, Konten und Standorte zwischen den drei Teilen fließen
-- Echte Anmeldung, echte Zahlung (Stripe), echte Karte (Google Maps), Anrufe über einen Telefonie-Anbieter
-- Der endgültige Name und das Logo anstelle von „baqala"
+- Die Apps mit dem Server verbinden, damit echte Bestellungen statt Beispieldaten fließen
+- Den Server veröffentlichen: Cloudflare-Zugang und bezahlter Workers-Tarif, siehe `backend/README.md`
+- Das Dashboard als echte Web-Anwendung (bisher Klick-Prototyp)
+- Echte Anmeldung, Zahlung (Stripe), Karte (Google Maps), Push-Nachrichten, Anrufe über einen Telefonie-Anbieter
+- Entwicklerkonten bei Apple und Google auf den Namen des Ladens (dafür braucht der Laden eine D-U-N-S-Nummer); erst damit gibt es eine iPhone-Testversion und die Store-Veröffentlichung
+- Der endgültige Name und das Logo anstelle von „baqala". Die App-Kennung (`ae.baqala.…`, in `.github/workflows/build-apps.yml` und den Ordnern `android/` und `ios/`) muss vor dem ersten Store-Upload feststehen, danach lässt sie sich nicht mehr ändern
 - Eigene Produktfotos
 
 ## Lizenzen
