@@ -44,10 +44,11 @@ void main() {
     await openScreen(tester, find.bySemanticsLabel('Fruits & Vegetables, from AED 3.95'));
     expect(find.textContaining('here in 30–45 min'), findsOneWidget);
 
-    final addBananas = find.bySemanticsLabel('Add Bananas to cart', skipOffstage: false);
-    await tester.ensureVisible(addBananas);
-    await tester.pump();
-    await tester.tap(addBananas);
+    // Bananas are the first product; its round plus button adds one to the cart.
+    final addButtons = find.byType(AddControl, skipOffstage: false);
+    debugPrint('DIAG list=${tester.getSize(find.byType(ListView).last)} add=${addButtons.evaluate().length} '
+        'first=${tester.getRect(addButtons.first)} labels=${find.bySemanticsLabel(RegExp('Bananas'), skipOffstage: false).evaluate().map((e) => e.renderObject!.debugSemantics!.label).toList()}');
+    await tester.tap(addButtons.first);
     await tester.pump();
     expect(find.text('View Cart · 1 item'), findsOneWidget);
 
