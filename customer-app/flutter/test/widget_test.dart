@@ -5,14 +5,18 @@ import 'package:baqala/main.dart';
 import 'package:baqala/theme.dart';
 
 void main() {
-  // A phone-sized screen, so the tests see the layout a customer sees. Buttons
-  // are found by the name a screen reader announces, so that is checked too.
-  void usePhoneScreen(WidgetTester tester) {
+  // A phone-sized screen (390 x 844), so the tests see the layout of a phone.
+  // Buttons are found by the name a screen reader announces, so that is
+  // checked too. The returned handle has to be disposed at the end of a test.
+  SemanticsHandle usePhoneScreen(WidgetTester tester) {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
+    // The font used in tests is about twice as wide as the real fonts. Scaling
+    // text down keeps line lengths close to what a phone shows.
+    tester.platformDispatcher.textScaleFactorTestValue = 0.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    return tester.ensureSemantics();
   }
 
   // Taps something that opens another screen and waits for the slide-in.
@@ -23,14 +27,15 @@ void main() {
   }
 
   testWidgets('the app starts on the welcome screen', (WidgetTester tester) async {
-    usePhoneScreen(tester);
+    final semantics = usePhoneScreen(tester);
     await tester.pumpWidget(const BaqalaApp());
     expect(find.text('Create Account'), findsOneWidget);
     expect(find.text('Not Now'), findsOneWidget);
+    semantics.dispose();
   });
 
   testWidgets('browse, add to cart, check out and follow the order', (WidgetTester tester) async {
-    usePhoneScreen(tester);
+    final semantics = usePhoneScreen(tester);
     await tester.pumpWidget(const BaqalaApp());
 
     await openScreen(tester, find.text('Not Now'));
@@ -39,7 +44,10 @@ void main() {
     await openScreen(tester, find.bySemanticsLabel('Fruits & Vegetables, from AED 3.95'));
     expect(find.textContaining('here in 30–45 min'), findsOneWidget);
 
-    await tester.tap(find.bySemanticsLabel('Add Bananas to cart'));
+    final addBananas = find.bySemanticsLabel('Add Bananas to cart', skipOffstage: false);
+    await tester.ensureVisible(addBananas);
+    await tester.pump();
+    await tester.tap(addBananas);
     await tester.pump();
     expect(find.text('View Cart · 1 item'), findsOneWidget);
 
@@ -57,5 +65,6 @@ void main() {
     // The pay button is the main button of the payment screen.
     await openScreen(tester, find.byType(PrimaryButton).last);
     expect(find.text('Order Tracking'), findsOneWidget);
+    semantics.dispose();
   });
 }

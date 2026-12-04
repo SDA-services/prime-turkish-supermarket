@@ -100,7 +100,14 @@ class _OutlineButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (icon != null) ...[AppIcon(icon!, size: 20, color: AppColors.white), const SizedBox(width: 8)],
-            Text(label, style: body(17, color: AppColors.white, weight: FontWeight.w600)),
+            Flexible(
+              child: Text(
+                label,
+                style: body(17, color: AppColors.white, weight: FontWeight.w600),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
           ],
         ),
       ),

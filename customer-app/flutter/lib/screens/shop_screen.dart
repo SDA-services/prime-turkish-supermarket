@@ -207,7 +207,14 @@ class _PromoBanner extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text('Shop Deals', style: body(15, color: AppColors.white, weight: FontWeight.w600)),
+                        Flexible(
+                          child: Text(
+                            'Shop Deals',
+                            style: body(15, color: AppColors.white, weight: FontWeight.w600),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
                         const SizedBox(width: 6),
                         const AppIcon('arrow_right', size: 16, color: AppColors.white),
                       ],
