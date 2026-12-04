@@ -44,18 +44,15 @@ void main() {
     await openScreen(tester, find.bySemanticsLabel('Fruits & Vegetables, from AED 3.95'));
     expect(find.textContaining('here in 30–45 min'), findsOneWidget);
 
-    // Bananas are the first product; its round plus button adds one to the cart.
-    final addButtons = find.byType(AddControl, skipOffstage: false);
-    debugPrint('DIAG list=${tester.getSize(find.byType(ListView).last)} add=${addButtons.evaluate().length} '
-        'first=${tester.getRect(addButtons.first)} labels=${find.bySemanticsLabel(RegExp('Bananas'), skipOffstage: false).evaluate().map((e) => e.renderObject!.debugSemantics!.label).toList()}');
-    await tester.tap(addButtons.first);
+    // The cart starts with three sample products (bananas, apples, avocados).
+    await tester.tap(find.bySemanticsLabel('Add Strawberries to cart'));
     await tester.pump();
-    expect(find.text('View Cart · 1 item'), findsOneWidget);
+    expect(find.text('View Cart · 4 items'), findsOneWidget);
 
-    await openScreen(tester, find.text('View Cart · 1 item'));
+    await openScreen(tester, find.text('View Cart · 4 items'));
     expect(find.text('Checkout'), findsOneWidget);
-    // Bananas cost AED 5.25, below the free-delivery limit, so AED 5.00 delivery is added.
-    expect(find.text('AED 10.25'), findsWidgets);
+    // 5.25 + 7.50 + 9.00 + 11.50 = AED 33.25, above the free-delivery limit of AED 30.
+    expect(find.text('AED 33.25'), findsWidgets);
 
     await openScreen(tester, find.text('Checkout'));
     expect(find.text('Confirm Address'), findsOneWidget);
