@@ -71,6 +71,8 @@ class _TabBar extends StatelessWidget {
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(minHeight: 49),
                       child: Column(
+                        // Without this the bar would grow to the full screen height.
+                        mainAxisSize: MainAxisSize.min,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Stack(

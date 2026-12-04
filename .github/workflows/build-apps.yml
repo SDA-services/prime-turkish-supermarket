@@ -3,7 +3,8 @@
 #   platforms - creates the Android and iPhone project folders of an app once
 #               and saves them in the repository
 #   check     - static analysis and tests (fast, catches most mistakes)
-#   android   - builds an installable Android file (.apk) per app
+#   android   - builds an installable Android file (.apk) per app, also when
+#               a check fails, so one app never blocks the other
 #   ios       - compiles the iPhone version without signing, as a check only.
 #               An installable iPhone build needs an Apple Developer account.
 #   publish   - puts the newest .apk files on the "Test builds" release page
@@ -97,7 +98,7 @@ jobs:
 
   android:
     name: Android ${{ matrix.app }}
-    needs: check
+    needs: platforms
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -155,7 +156,7 @@ jobs:
 
   ios:
     name: iPhone ${{ matrix.app }} (compile check)
-    needs: check
+    needs: platforms
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -195,6 +196,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if ! ls apk/*.apk >/dev/null 2>&1; then
+            echo "No Android file was built in this run, nothing to publish."
+            exit 0
+          fi
           ls -l apk
           notes="Android test builds, made automatically from the newest code (build ${GITHUB_RUN_NUMBER}). Sample data only: no real orders, payments or logins."
           if gh release view test-builds >/dev/null 2>&1; then
