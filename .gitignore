@@ -9,3 +9,6 @@ build/
 .flutter-plugins
 .flutter-plugins-dependencies
 *.iml
+node_modules/
+.wrangler/
+wrangler.deploy.json

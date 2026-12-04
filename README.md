@@ -4,25 +4,38 @@ Lebensmittel-Lieferung in Dubai, in drei zusammengehörigen Teilen. In den Entw�
 
 | Teil | Für wen | Ordner | Stand |
 |---|---|---|---|
-| 1. Kunden-App | Kunden, iPhone und Android | `customer-app/` | Klick-Prototyp fertig. Flutter-Code vorhanden, aber noch nie gestartet. |
-| 2. Fahrer-App | Fahrer und Ladenmitarbeiter | `driver-app/` | Klick-Prototyp fertig. Flutter-Code fehlt noch. |
-| 3. Laden-Dashboard | Ladenbesitzer, nur PC | `store-dashboard/` | Klick-Prototyp fertig. Echte Umsetzung fehlt noch. |
+| 1. Kunden-App | Kunden, iPhone und Android | `customer-app/` | Flutter-App läuft: wird auf GitHub geprüft und gebaut, Android-Testdatei vorhanden. Beispieldaten. |
+| 2. Fahrer-App | Fahrer und Ladenmitarbeiter | `driver-app/` | Flutter-App geschrieben, wird im selben Build geprüft und gebaut. Beispieldaten. |
+| 3. Laden-Dashboard | Ladenbesitzer, nur PC | `store-dashboard/` | Klick-Prototyp fertig. Echte Web-App fehlt noch. |
+| 4. Server | alle drei Teile | `backend/` | Erste Version: Datenbank und Schnittstellen, lokal getestet. Noch nicht veröffentlicht. |
 
-Alles ist bisher **nur Oberfläche mit Beispieldaten**. Es gibt noch keinen Server: Die drei Teile tauschen keine Daten aus, es wird nichts gespeichert und nichts abgebucht.
+Die Apps zeigen bisher **Beispieldaten** und sind noch **nicht mit dem Server verbunden**: Es wird nichts gespeichert und nichts abgebucht. Anmeldung, Karte, Bezahlen, Anrufe und Push-Nachrichten sind Platzhalter.
+
+## Android-Testversionen
+
+Jede Änderung am Code baut GitHub automatisch (`.github/workflows/build-apps.yml`). Die neuesten Android-Dateien liegen hier:
+
+- Kunden-App: https://github.com/SDA-services/prime-turkish-supermarket/releases/download/test-builds/baqala-customer.apk
+- Fahrer-App: https://github.com/SDA-services/prime-turkish-supermarket/releases/download/test-builds/baqala-team.apk
+
+Auf dem Android-Handy öffnen und installieren. Vor einer neueren Version die alte App löschen, weil jede Testdatei anders signiert ist. Fürs iPhone prüft der Build nur, ob der Code kompiliert; eine installierbare iPhone-Version braucht ein Apple-Entwicklerkonto.
 
 ## Was liegt wo
 
 ```
 customer-app/
-  flutter/          Flutter-Projekt der Kunden-App (eigene README mit den Schritten für Windows)
+  flutter/          Flutter-Projekt der Kunden-App
   prototype/        Klick-Prototyp als fertige Webseite
   prototype-src/    Quelle des Prototyps und das Skript, das ihn baut
 driver-app/
+  flutter/          Flutter-Projekt der Fahrer-App
   prototype/
   prototype-src/
 store-dashboard/
   prototype/
   prototype-src/
+backend/            Server für alle drei Teile (Cloudflare Workers + D1), eigene README
+.github/workflows/  automatischer Build der Apps, Test und Veröffentlichung des Servers
 ```
 
 ## Klick-Prototypen ansehen

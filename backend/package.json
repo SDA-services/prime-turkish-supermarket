@@ -1,0 +1,17 @@
+{
+  "name": "baqala-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared server for the customer app, the driver app and the store dashboard (Cloudflare Workers + D1).",
+  "scripts": {
+    "dev": "wrangler dev",
+    "db:local": "wrangler d1 migrations apply baqala --local",
+    "db:remote": "wrangler d1 migrations apply baqala --remote",
+    "deploy": "wrangler deploy",
+    "test": "bash test/run-local.sh"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.0"
+  }
+}

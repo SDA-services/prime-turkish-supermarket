@@ -1,0 +1,25 @@
+// Settings for Cloudflare Workers. `npx wrangler deploy` publishes the server.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "baqala-api",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      // No database_id on purpose: the first deploy creates the database in
+      // the Cloudflare account and remembers it.
+      "binding": "DB",
+      "database_name": "baqala",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    // Web addresses that may call the server from a browser (the dashboard).
+    // "*" allows any; set the dashboard address before going live.
+    "ALLOWED_ORIGINS": "*",
+    // "off": orders are accepted as test orders without payment.
+    // Becomes "stripe" once Stripe is connected.
+    "PAYMENTS": "off"
+  }
+}
