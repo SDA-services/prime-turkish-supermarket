@@ -1,4 +1,4 @@
-# prime-turkish-supermarket
+# Grocery White Label (SDA Services)
 
 Lebensmittel-Lieferung als **White-Label-Produkt**: ein Code, pro Kunde (Laden) eine Einstellungsdatei. Drei zusammengehörige Teile plus Server. Der Demo-Shop heißt „baqala".
 
