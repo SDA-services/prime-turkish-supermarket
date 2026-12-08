@@ -101,7 +101,7 @@ export function readablePassword() {
   return `${words[pick[0] % 16]}-${words[pick[1] % 16]}-${words[pick[2] % 16]}-${(pick[3] % 90) + 10}`;
 }
 
-const SESSION_DAYS = { owner: 14, staff: 30 };
+const SESSION_DAYS = { owner: 14, staff: 30, customer: 90 };
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
 

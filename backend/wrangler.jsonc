@@ -18,9 +18,9 @@
     }
   ],
   "vars": {
-    // Web addresses that may call the server from a browser (the dashboard).
-    // "*" allows any; set the dashboard address before going live.
-    "ALLOWED_ORIGINS": "*",
+    // Other websites that may call this server from a browser. Empty: none.
+    // The dashboard needs no entry, it comes from the same address.
+    "ALLOWED_ORIGINS": "",
     // "off": orders are accepted as test orders without payment.
     // "stripe": customers pay through Stripe (needs STRIPE_SECRET_KEY as a secret).
     // The publish workflow switches this on when the Stripe secrets exist.

@@ -6,7 +6,21 @@
 //   POST /test/pay/:id          the customer completes the payment sheet
 //   POST /test/fail-next-capture the next capture is declined
 //   GET  /test/intents/:id      raw state of a PaymentIntent
+import { createSign, generateKeyPairSync } from 'node:crypto';
 import http from 'node:http';
+
+// Stand-in for Apple's and Google's login keys: one RSA key the "providers"
+// sign ID tokens with, and a second one an attacker would use.
+const provider = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const attacker = generateKeyPairSync('rsa', { modulusLength: 2048 });
+const jwk = { ...provider.publicKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' };
+const b64url = (value) => Buffer.from(value).toString('base64url');
+function signToken(claims, wrongKey) {
+  const head = b64url(JSON.stringify({ alg: 'RS256', kid: 'test-key', typ: 'JWT' }));
+  const body = b64url(JSON.stringify(claims));
+  const signature = createSign('RSA-SHA256').update(`${head}.${body}`).sign((wrongKey ? attacker : provider).privateKey);
+  return `${head}.${body}.${signature.toString('base64url')}`;
+}
 
 const PORT = Number(process.env.MOCK_STRIPE_PORT || 12111);
 const intents = new Map();
@@ -33,6 +47,13 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const form = new URLSearchParams(req.method === 'GET' ? url.search : raw);
   const path = url.pathname;
+
+  // Login stand-ins: public keys, and a test-only signer.
+  if (path === '/jwks/google' || path === '/jwks/apple') return send(res, 200, { keys: [jwk] });
+  if (path === '/test/sign') {
+    const input = JSON.parse(raw || '{}');
+    return send(res, 200, { token: signToken(input.claims, input.wrongKey) });
+  }
 
   // Google Geocoding stand-in (used by /v1/geo/...).
   if (path === '/maps/api/geocode/json') {

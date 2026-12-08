@@ -2,9 +2,23 @@
 // owner sets up, rider logs in, customer orders, rider packs and delivers.
 // Run with `npm test` (starts a local server with an empty test database).
 
+import { createHash, createHmac } from 'node:crypto';
+
 const API = process.env.API_URL || 'http://127.0.0.1:8799';
 const SETUP_KEY = process.env.SETUP_KEY || 'local-setup-key';
 let passed = 0;
+
+/** Six-digit code as an authenticator app computes it (RFC 6238). */
+function totp(secret) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const bits = [...secret].map((c) => alphabet.indexOf(c).toString(2).padStart(5, '0')).join('');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const mac = createHmac('sha1', key).update(counter).digest();
+  const o = mac[mac.length - 1] & 15;
+  return String((mac.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
 
 async function call(method, path, { token, tracking, body } = {}) {
   const headers = { 'content-type': 'application/json' };
@@ -76,23 +90,51 @@ check('a rider cannot open the dashboard data', r.status === 401, r);
 r = await call('PATCH', '/v1/staff/me', { token: rider, body: { online: true } });
 check('rider goes online', r.status === 200 && r.data.staff.online === true, r);
 
+// ---- customer accounts: Sign in with Apple / Google ----
+const MOCK = 'http://127.0.0.1:12111';
+const signToken = async (claims, wrongKey = false) =>
+  (await (await fetch(`${MOCK}/test/sign`, { method: 'POST', body: JSON.stringify({ claims, wrongKey }) })).json()).token;
+const inAnHour = Math.floor(Date.now() / 1000) + 3600;
+const sha256hex = (v) => createHash('sha256').update(v).digest('hex');
+
+r = await call('POST', '/v1/orders', { body: { customer: { name: 'X', phone: '+971500000009' }, address: { line: 'x' }, items: [{ productId: 'milk', quantity: 1 }] } });
+check('ordering needs a customer login', r.status === 401, r);
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', email: 'sara@example.com', email_verified: true, name: 'Sara G.', exp: inAnHour }) } });
+check('customer signs in with Google', r.status === 200 && r.data.token && r.data.customer.name === 'Sara G.' && r.data.customer.provider === 'google', r);
+const googleCustomer = r.data;
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: inAnHour }) } });
+check('the same Google account signs in again to the same customer', r.status === 200 && r.data.customer.id === googleCustomer.customer.id, r);
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: inAnHour }, true) } });
+check('a token signed with a foreign key is refused', r.status === 401 && r.data.error.code === 'login_failed', r);
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'another-app', sub: 'g-123', exp: inAnHour }) } });
+check('a token for another app is refused', r.status === 401, r);
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: 1000 }) } });
+check('an expired token is refused', r.status === 401, r);
+r = await call('POST', '/v1/auth/apple', { body: { identityToken: await signToken({ iss: 'https://appleid.apple.com', aud: 'ae.baqala.baqala', sub: 'a-1', nonce: sha256hex('raw-nonce-1'), exp: inAnHour }), nonce: 'raw-nonce-1', givenName: 'Lina', familyName: 'K.' } });
+check('customer signs in with Apple (nonce checked)', r.status === 200 && r.data.customer.name === 'Lina K.' && r.data.customer.provider === 'apple', r);
+r = await call('POST', '/v1/auth/apple', { body: { identityToken: await signToken({ iss: 'https://appleid.apple.com', aud: 'ae.baqala.baqala', sub: 'a-1', nonce: sha256hex('raw-nonce-1'), exp: inAnHour }), nonce: 'other-nonce' } });
+check('an Apple token with the wrong nonce is refused', r.status === 401, r);
+r = await call('POST', '/v1/auth/demo', { body: { name: 'Omar H.' } });
+check('demo login works where it is switched on', r.status === 200 && r.data.token, r);
+const shopper = r.data.token;
+
 // ---- customer orders ----
 const milkBefore = await stockOf(owner, 'milk');
 const cart = [{ productId: 'milk', quantity: 2 }, { productId: 'eggs', quantity: 1 }, { productId: 'loaf', quantity: 1 }, { productId: 'juice', quantity: 1 }];
 const customer = { name: 'Omar H.', phone: '+971500000002' };
 const address = { line: 'Sadaf 6, Apt 803', area: 'JBR', lat: 25.0772, lng: 55.1336 };
-r = await call('POST', '/v1/orders', { body: { customer, address, note: 'Leave it at the reception.', items: cart } });
+r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, note: 'Leave it at the reception.', items: cart } });
 check('customer places an order, prices come from the server', r.status === 201 && r.data.order.total === 4525 && r.data.order.deliveryFee === 0 && r.data.trackingToken, r);
 const order = r.data.order;
 const tracking = r.data.trackingToken;
 check('the order has a code and no phone number in the customer view', /^BQ-\d+$/.test(order.code) && order.customer.phone === undefined, order);
 check('stock went down by the ordered quantity', (await stockOf(owner, 'milk')) === milkBefore - 2);
 
-r = await call('POST', '/v1/orders', { body: { customer, address: { line: 'Far away', lat: 24.4539, lng: 54.3773 }, items: [{ productId: 'water', quantity: 1 }] } });
+r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address: { line: 'Far away', lat: 24.4539, lng: 54.3773 }, items: [{ productId: 'water', quantity: 1 }] } });
 check('an address outside the delivery area is refused', r.status === 400 && r.data.error.code === 'outside_area', r);
-r = await call('POST', '/v1/orders', { body: { customer, address, items: [{ productId: 'water', quantity: 50 }] } });
+r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, items: [{ productId: 'water', quantity: 50 }] } });
 check('an order beyond the stock is refused as a whole', r.status === 409 && r.data.error.code === 'out_of_stock', r);
-r = await call('POST', '/v1/orders', { body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
+r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
 check('a small order pays the delivery fee', r.status === 201 && r.data.order.subtotal === 150 && r.data.order.deliveryFee === 500, r);
 const small = r.data.order;
 
@@ -164,7 +206,7 @@ check('customers see the new product', r.data.products.some((p) => p.id === 'lok
 r = await call('PATCH', '/v1/owner/products/water', { token: owner, body: { stock: 3, reorderLevel: 10 } });
 check('owner changes the stock', r.status === 200 && r.data.product.stock === 3 && r.data.product.level === 'low', r);
 r = await call('PATCH', '/v1/owner/store', { token: owner, body: { open: false } });
-r = await call('POST', '/v1/orders', { body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
+r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
 check('no orders while the store is closed', r.status === 409 && r.data.error.code === 'store_closed', r);
 
 r = await call('PATCH', `/v1/owner/staff/${bilal.staff.id}`, { token: owner, body: { active: false } });
@@ -174,6 +216,56 @@ r = await call('POST', `/v1/owner/staff/${rashid.staff.id}/reset-password`, { to
 check('owner resets a password', r.status === 200 && r.data.oneTimePassword !== rashid.oneTimePassword, r);
 r = await call('GET', '/v1/staff/me', { token: rider });
 check('the old login ends after a password reset', r.status === 401, r);
+
+// ---- privacy: account data, time limit, deleting the account ----
+r = await call('GET', '/v1/me', { token: shopper });
+check('the account remembers name, phone and the last address', r.status === 200 && r.data.customer.phone === '+971500000002' && r.data.customer.address.line === 'Sadaf 6, Apt 803', r);
+r = await call('GET', `/v1/owner/orders/${order.id}`, { token: owner });
+check('the store sees the decrypted customer data', r.data.order.customer.name === 'Omar H.' && r.data.order.address === 'Sadaf 6, Apt 803' && r.data.messages.length > 0, r.data.order);
+r = await call('GET', `/v1/orders/${order.id}`, { token: shopper });
+check('a customer opens their own order with the login', r.status === 200 && r.data.order.id === order.id, r);
+r = await call('GET', `/v1/orders/${order.id}`, { token: googleCustomer.token });
+check('nobody else can open it', r.status === 404, r);
+r = await call('POST', '/v1/owner/privacy/run', { token: owner, body: { weeks: 0 } });
+check('personal data of finished orders is deleted', r.status === 200 && r.data.removed === 2, r);
+r = await call('GET', `/v1/owner/orders/${order.id}`, { token: owner });
+check('the dashboard no longer shows name, phone, address or chat', r.data.order.privacyRemoved && r.data.order.customer.name === '' && r.data.order.customer.phone === '' && r.data.order.address === '' && r.data.order.location === null && r.data.messages.length === 0 && r.data.order.total === 3425, r.data);
+r = await call('GET', '/v1/me', { token: shopper });
+check('the customer can still sign in and keeps their account', r.status === 200 && r.data.customer.name === 'Omar H.', r);
+r = await call('GET', '/v1/owner/privacy', { token: owner });
+check('the dashboard shows the time limit', r.status === 200 && r.data.retentionWeeks === 8 && r.data.ordersAnonymous === 2, r);
+
+await call('PATCH', '/v1/owner/store', { token: owner, body: { open: true } });
+r = await call('POST', '/v1/orders', { token: googleCustomer.token, body: { customer, address, items: [{ productId: 'cheese', quantity: 1 }] } });
+const openOrder = r.data.order;
+r = await call('DELETE', '/v1/me', { token: googleCustomer.token });
+check('an account with an order on its way cannot be deleted yet', r.status === 409 && r.data.error.code === 'open_orders', r);
+await call('POST', `/v1/owner/orders/${openOrder.id}/cancel`, { token: owner, body: { reason: 'Test' } });
+r = await call('DELETE', '/v1/me', { token: googleCustomer.token });
+check('the customer deletes the account', r.status === 200 && r.data.deleted === true, r);
+r = await call('GET', '/v1/me', { token: googleCustomer.token });
+check('the login of a deleted account ends at once', r.status === 401, r);
+r = await call('GET', `/v1/owner/orders/${openOrder.id}`, { token: owner });
+check('the orders of a deleted account keep no personal data', r.data.order.privacyRemoved && r.data.order.customer.name === '' && r.data.order.total > 0, r.data.order);
+r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: inAnHour }) } });
+check('signing in again after deleting starts a new, empty account', r.status === 200 && r.data.customer.id !== googleCustomer.customer.id && r.data.customer.phone === '', r);
+
+// ---- security: two-step login, audit log, headers ----
+r = await call('POST', '/v1/owner/2fa/start', { token: owner });
+check('owner starts the two-step login', r.status === 200 && /^[A-Z2-7]{32}$/.test(r.data.secret) && r.data.uri.startsWith('otpauth://totp/'), r);
+const secret = r.data.secret;
+r = await call('POST', '/v1/owner/2fa/confirm', { token: owner, body: { code: '000000' } });
+check('a wrong code does not switch it on', r.status === 400, r);
+r = await call('POST', '/v1/owner/2fa/confirm', { token: owner, body: { code: totp(secret) } });
+check('the right code switches it on', r.status === 200 && r.data.twoStep === true, r);
+r = await call('POST', '/v1/owner/login', { body: { email: 'owner@example.com', password: 'a-long-password' } });
+check('the password alone is not enough any more', r.status === 401 && r.data.error.code === 'code_required', r);
+r = await call('POST', '/v1/owner/login', { body: { email: 'owner@example.com', password: 'a-long-password', code: totp(secret) } });
+check('password and code log in', r.status === 200 && r.data.owner.twoStep === true, r);
+r = await call('GET', '/v1/owner/audit', { token: owner });
+check('the audit log records actions', r.status === 200 && ['order_cancelled', 'privacy_run', 'two_step_on', 'account_deleted'].every((a) => r.data.entries.some((e) => e.action === a)), r.data.entries.map((e) => e.action));
+const raw = await fetch(`${API}/v1/health`, { headers: { origin: 'https://evil.example' } });
+check('security headers are set and other websites get no access', raw.headers.get('x-content-type-options') === 'nosniff' && raw.headers.get('strict-transport-security') && !raw.headers.get('access-control-allow-origin'));
 
 for (let i = 0; i < 5; i += 1) await call('POST', '/v1/staff/login', { body: { staffId: rashid.staff.staffId, password: 'wrong' } });
 r = await call('POST', '/v1/staff/login', { body: { staffId: rashid.staff.staffId, password: 'wrong' } });

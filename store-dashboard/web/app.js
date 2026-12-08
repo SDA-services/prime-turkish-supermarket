@@ -24,6 +24,12 @@
     partially_refunded: ['Partly refunded', 'low'], refunded: ['Refunded', 'off'], released: ['Reservation released', 'off'], failed: ['Payment failed', 'bad'],
   };
   const ROLES = { rider: 'Rider', packer: 'Packer', both: 'Rider and packer' };
+  const AUDIT = {
+    login: 'Logged in', store_changed: 'Store settings changed', refund: 'Refund', rider_assigned: 'Rider assigned', order_cancelled: 'Order cancelled',
+    category_added: 'Category added', product_added: 'Product added', product_changed: 'Product changed', staff_added: 'Team member added',
+    staff_changed: 'Team member changed', staff_password_reset: 'Password reset', two_step_on: 'Two-step login on', two_step_off: 'Two-step login off',
+    privacy_cleanup: 'Old personal data deleted', privacy_run: 'Personal data deleted by hand', account_deleted: 'Customer deleted account',
+  };
   const PAGES = [
     ['overview', 'shop', 'Overview'], ['orders', 'box', 'Orders'], ['map', 'map', 'Live map'], ['products', 'basket', 'Products'],
     ['team', 'user', 'Team'], ['kpis', 'chart', 'Figures'], ['settings', 'settings', 'Settings'],
@@ -102,6 +108,8 @@
   const levelChip = (p) => ({ ok: '<span class="st good">In stock</span>', low: `<span class="st low">${ic('alert', 14, 2.4)} Low</span>`, out: `<span class="st bad">${ic('x', 14, 2.8)} Out</span>` }[p.level]);
   const staffChip = (s) => (!s.active ? '<span class="st off">Deactivated</span>' : s.activeOrders ? '<span class="st onway">On delivery</span>' : s.online ? '<span class="st good">Online</span>' : '<span class="st off">Offline</span>');
 
+  const badge = () => (S.logo ? `<img src="${S.logo}" alt="" style="width:34px;height:34px;border-radius:10px;object-fit:contain;background:#fff">` : `<i>${esc(initials(S.config.shortName))}</i>`);
+
   function toast(message) {
     const box = $('#toast');
     box.innerHTML = `<span>${esc(message)}</span>`;
@@ -131,30 +139,37 @@
     try {
       S.config = (await api('GET', '/v1/config')).shop;
     } catch (error) {
-      $('#app').innerHTML = `<div class="login"><div class="card pad" style="max-width:420px"><h1 class="d" style="font-size:24px">Server not reachable</h1><p class="sec" style="margin-top:8px">${esc(error.message)}</p><button class="btn" style="margin-top:16px" onclick="location.reload()">Try again</button></div></div>`;
+      $('#app').innerHTML = `<div class="login"><div class="card pad" style="max-width:420px"><h1 class="d" style="font-size:24px">Server not reachable</h1><p class="sec" style="margin-top:8px">${esc(error.message)}</p><button class="btn" style="margin-top:16px" data-a="reload">Try again</button></div></div>`;
       return;
     }
     applyBrand(S.config.brand);
+    // The shop's own logo, if one was set up (shops/<id>/assets/logo.png).
+    try {
+      const head = await fetch('shop/logo.png', { method: 'HEAD' });
+      if (head.ok && (head.headers.get('content-type') || '').startsWith('image/')) S.logo = 'shop/logo.png';
+    } catch { /* initials instead */ }
     document.title = `${S.config.name} · Store dashboard`;
     if (S.token) startApp();
     else renderLogin();
   }
 
-  function renderLogin(mode = 'login', message = '') {
+  function renderLogin(mode = 'login', message = '', keep = {}) {
     stopTimer();
     const setup = mode === 'setup';
+    const needCode = mode === 'code';
     $('#app').innerHTML = `<div class="login"><form data-form="${setup ? 'setup' : 'login'}" novalidate>
-      <div class="row" style="gap:10px"><span class="brandlogo" style="padding:0"><i>${esc(initials(S.config.shortName))}</i></span><div><h1 class="d" style="font-size:22px">${esc(S.config.name)}</h1><div class="sec" style="font-size:14px">Store dashboard</div></div></div>
+      <div class="row" style="gap:10px"><span class="brandlogo" style="padding:0">${badge()}</span><div><h1 class="d" style="font-size:22px">${esc(S.config.name)}</h1><div class="sec" style="font-size:14px">Store dashboard</div></div></div>
       ${setup ? `<p class="sec" style="margin-top:16px;font-size:14px">First start: create the owner login. You need the setup key of this server.</p>
         <label class="fl" for="f-key">Setup key</label><input class="fi" id="f-key" name="setupKey" autocomplete="off" required>
         <label class="fl" for="f-name">Your name</label><input class="fi" id="f-name" name="name" autocomplete="name">` : ''}
-      <label class="fl" for="f-email">Email</label><input class="fi" id="f-email" name="email" type="email" autocomplete="username" required>
-      <label class="fl" for="f-pass">Password${setup ? ' (at least 10 characters)' : ''}</label><input class="fi" id="f-pass" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required>
+      <label class="fl" for="f-email">Email</label><input class="fi" id="f-email" name="email" type="email" autocomplete="username" required value="${esc(keep.email || '')}">
+      <label class="fl" for="f-pass">Password${setup ? ' (at least 10 characters)' : ''}</label><input class="fi" id="f-pass" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}" required value="${esc(keep.password || '')}">
+      ${needCode ? '<label class="fl" for="f-code">Code from your authenticator app</label><input class="fi" id="f-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>' : ''}
       ${message ? `<div class="${message.startsWith('✓') ? 'ok' : 'err'}" role="alert">${esc(message.replace(/^✓ /, ''))}</div>` : ''}
       <button class="btn" type="submit" style="width:100%;margin-top:18px">${setup ? 'Create login' : 'Log in'}</button>
       <button type="button" class="sec" data-a="loginMode" data-v="${setup ? 'login' : 'setup'}" style="display:block;margin:14px auto 0;font-size:14px;text-decoration:underline">${setup ? 'Back to login' : 'First start? Create the owner login'}</button>
     </form></div>`;
-    $('#f-email')?.focus();
+    ($('#f-code') || $('#f-email'))?.focus();
   }
 
   function logout(message) {
@@ -209,7 +224,7 @@
     const side = $('#side');
     if (!side) return;
     const count = { orders: S.orders.filter((o) => o.status === 'new').length, products: S.products.filter((p) => p.level !== 'ok' && p.visible).length };
-    side.innerHTML = `<div class="brandlogo d"><i>${esc(initials(S.config.shortName))}</i><span>${esc(S.config.shortName)}</span></div>
+    side.innerHTML = `<div class="brandlogo d">${badge()}<span>${esc(S.config.shortName)}</span></div>
       <nav aria-label="Pages">${PAGES.map(([id, icon, label]) => `<a href="#${id}" class="nav ${S.page === id ? 'on' : ''}" ${S.page === id ? 'aria-current="page"' : ''}>${ic(icon)}<span>${label}</span>${count[id] ? `<span class="cnt">${count[id]}</span>` : ''}</a>`).join('')}</nav>
       <div class="foot">${esc(S.owner?.email || '')}<br><button data-a="logout">Log out</button></div>`;
     const top = $('#top');
@@ -241,6 +256,9 @@
       if (S.page === 'products' || S.page === 'overview') await loadProducts();
       if (S.page === 'orders' && S.ofilter !== 'open') await loadDone();
       if (S.page === 'kpis' || S.page === 'overview') S.kpis = await api('GET', `/v1/owner/kpis?range=${S.page === 'overview' ? 'today' : S.range}`);
+      if (S.page === 'settings') {
+        [S.security, S.privacy, S.audit] = await Promise.all([api('GET', '/v1/owner/security'), api('GET', '/v1/owner/privacy'), api('GET', '/v1/owner/audit')]);
+      }
     } catch (error) {
       if (error.status !== 401) fail(error);
     }
@@ -300,14 +318,14 @@
   // ---- overview
   function attention() {
     const out = [];
-    S.orders.filter((o) => o.status === 'new' && !o.staffId).forEach((o) => out.push(`<div class="note">${ic('alert', 18, 2.2)}<span>#${esc(o.code)} · ${esc(o.customer.name)} · waiting for a rider since ${clock(o.times.created)}</span><button data-a="order" data-v="${o.id}">Assign a rider</button></div>`));
+    S.orders.filter((o) => o.status === 'new' && !o.staffId).forEach((o) => out.push(`<div class="note">${ic('alert', 18, 2.2)}<span>#${esc(o.code)} · ${esc(o.customer.name || 'Deleted (privacy)')} · waiting for a rider since ${clock(o.times.created)}</span><button data-a="order" data-v="${o.id}">Assign a rider</button></div>`));
     S.orders.filter((o) => o.problem && OPEN.includes(o.status)).forEach((o) => out.push(`<div class="note bad">${ic('alert', 18, 2.2)}<span>#${esc(o.code)} · ${esc(o.problem)}</span><button data-a="order" data-v="${o.id}">Open</button></div>`));
     const out0 = S.products.filter((p) => p.visible && p.level === 'out').length;
     if (out0) out.push(`<div class="note">${ic('basket', 18, 2.2)}<span>${out0} ${out0 === 1 ? 'product is' : 'products are'} out of stock. Customers see them as sold out.</span><button data-a="go" data-v="products">Open products</button></div>`);
     if (!S.config.open) out.push(`<div class="note bad">${ic('alert', 18, 2.2)}<span>The store is closed. Customers cannot place orders.</span><button data-a="storeOpen">Open now</button></div>`);
     return out.join('');
   }
-  const liveOrders = () => (S.orders.length ? `<div class="tw"><table class="tbl"><thead><tr><th>Order</th><th class="num">Placed</th><th>Customer</th><th class="num">Total</th><th>Status</th><th>Rider</th></tr></thead><tbody>${S.orders.map((o) => `<tr data-a="order" data-v="${o.id}" tabindex="0"><td><b>#${esc(o.code)}</b></td><td class="num">${clock(o.times.created)}</td><td>${esc(o.customer.name)}</td><td class="num">${money(o.total)}</td><td>${chip(o.status)}</td><td>${o.staffId ? esc(riderName(o.staffId) || '–') : '<span style="color:var(--bad);font-weight:600">None yet</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No open orders right now.</div>');
+  const liveOrders = () => (S.orders.length ? `<div class="tw"><table class="tbl"><thead><tr><th>Order</th><th class="num">Placed</th><th>Customer</th><th class="num">Total</th><th>Status</th><th>Rider</th></tr></thead><tbody>${S.orders.map((o) => `<tr data-a="order" data-v="${o.id}" tabindex="0"><td><b>#${esc(o.code)}</b></td><td class="num">${clock(o.times.created)}</td><td>${esc(o.customer.name || 'Deleted (privacy)')}</td><td class="num">${money(o.total)}</td><td>${chip(o.status)}</td><td>${o.staffId ? esc(riderName(o.staffId) || '–') : '<span style="color:var(--bad);font-weight:600">None yet</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">No open orders right now.</div>');
   const tile = (label, value, note = '') => `<div class="card pad tile"><div class="sec" style="font-size:14px">${label}</div><b>${value}</b>${note ? `<div class="vs">${note}</div>` : ''}</div>`;
 
   const PAGE = {};
@@ -334,7 +352,7 @@
     const q = S.oq.trim().toLowerCase();
     return q ? list.filter((o) => `${o.code} ${o.customer.name} ${o.customer.phone} ${o.area} ${o.address}`.toLowerCase().includes(q)) : list;
   };
-  const orderTable = (list) => (list.length ? `<table class="tbl"><thead><tr><th>Order</th><th class="num">Placed</th><th>Customer</th><th>Area</th><th>Delivery</th><th class="num">Total</th><th>Payment</th><th>Status</th><th>Rider</th></tr></thead><tbody>${list.map((o) => `<tr data-a="order" data-v="${o.id}" tabindex="0"><td><b>#${esc(o.code)}</b></td><td class="num">${when(o.times.created)}</td><td>${esc(o.customer.name)}</td><td>${esc(o.area || '–')}</td><td>${o.slot ? `${clock(o.slot.start)}–${clock(o.slot.end)}` : 'Now'}</td><td class="num">${money(o.total)}</td><td>${payChip(o)}</td><td>${chip(o.status)}</td><td>${o.staffId ? esc(riderName(o.staffId) || '–') : OPEN.includes(o.status) ? '<span style="color:var(--bad);font-weight:600">No rider yet</span>' : '–'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No orders here.</div>');
+  const orderTable = (list) => (list.length ? `<table class="tbl"><thead><tr><th>Order</th><th class="num">Placed</th><th>Customer</th><th>Area</th><th>Delivery</th><th class="num">Total</th><th>Payment</th><th>Status</th><th>Rider</th></tr></thead><tbody>${list.map((o) => `<tr data-a="order" data-v="${o.id}" tabindex="0"><td><b>#${esc(o.code)}</b></td><td class="num">${when(o.times.created)}</td><td>${esc(o.customer.name || 'Deleted (privacy)')}</td><td>${esc(o.area || '–')}</td><td>${o.slot ? `${clock(o.slot.start)}–${clock(o.slot.end)}` : 'Now'}</td><td class="num">${money(o.total)}</td><td>${payChip(o)}</td><td>${chip(o.status)}</td><td>${o.staffId ? esc(riderName(o.staffId) || '–') : OPEN.includes(o.status) ? '<span style="color:var(--bad);font-weight:600">No rider yet</span>' : '–'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No orders here.</div>');
   PAGE.orders = () => `<div class="row" style="flex-wrap:wrap;margin-bottom:14px">
       <div class="seg" role="group" aria-label="Which orders">${[['open', 'Open'], ['done', 'Finished (30 days)'], ['all', 'All']].map(([v, l]) => `<button class="${S.ofilter === v ? 'on' : ''}" data-a="ofilter" data-v="${v}" aria-pressed="${S.ofilter === v}">${l}</button>`).join('')}</div>
       <input class="fi" style="width:280px;margin-left:auto" type="search" placeholder="Search order, name, phone, area" aria-label="Search orders" data-input="oq" value="${esc(S.oq)}">
@@ -415,7 +433,18 @@
         <dt>Delivery area</dt><dd>${c.delivery.radiusKm ? `${c.delivery.radiusKm} km around the store` : 'no limit'}</dd><dt>Delivery promise</dt><dd>${c.delivery.minutes} minutes</dd>
         <dt>Payments</dt><dd>${c.payments === 'stripe' ? 'Stripe (card, Apple Pay, Google Pay)' : 'Off: orders are test orders'}</dd>
         <dt>Map</dt><dd>${c.maps.browserKey ? 'Google Maps' : 'OpenStreetMap (no Google key set)'}</dd><dt>Address search</dt><dd>${c.maps.search ? 'On (Google)' : 'Off (no server key)'}</dd></dl></div>
-    </div>`;
+    </div>
+    <div class="g" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr);margin-top:16px">
+      <div class="card pad"><h2 class="h2">Two-step login</h2>
+        <p class="sec" style="font-size:14px;margin:6px 0 12px">After the password, a six-digit code from an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password). Protects the dashboard if the password leaks.</p>
+        ${S.security?.twoStep ? `<p><span class="st good">On</span></p><button class="btn ghost" style="margin-top:12px" data-a="twoStepOff">Switch off</button>` : `<p><span class="st bad">Off</span></p><button class="btn" style="margin-top:12px" data-a="twoStepOn">Switch on</button>`}</div>
+      <div class="card pad"><h2 class="h2">Privacy</h2>
+        <p class="sec" style="font-size:14px;margin:6px 0 12px">Name, phone, address, map position and chat of finished orders are deleted after <b>${S.privacy?.retentionWeeks ?? '–'} weeks</b>. Amounts and items stay for the bookkeeping. Customers keep their account and can delete it themselves in the app.</p>
+        <dl class="dlist"><dt>Customer accounts</dt><dd>${S.privacy?.customerAccounts ?? '–'}</dd><dt>Orders with personal data</dt><dd>${S.privacy?.ordersWithPersonalData ?? '–'}</dd><dt>Orders made anonymous</dt><dd>${S.privacy?.ordersAnonymous ?? '–'}</dd></dl>
+        <form data-form="privacyRun" class="row" style="margin-top:14px;flex-wrap:wrap"><span>Delete now for finished orders older than</span><input class="fi" style="width:70px" name="weeks" type="number" min="0" max="${S.privacy?.retentionWeeks ?? 8}" value="${S.privacy?.retentionWeeks ?? 8}" aria-label="Weeks"><span>weeks</span><button class="btn ghost sm" type="submit">Delete</button></form></div>
+    </div>
+    <div class="card pad" style="margin-top:16px"><h2 class="h2" style="margin-bottom:8px">Activity log</h2>
+      ${S.audit?.entries?.length ? `<div class="tw"><table class="tbl"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Order / item</th><th>Detail</th></tr></thead><tbody>${S.audit.entries.slice(0, 60).map((e) => `<tr><td>${when(e.at)}</td><td>${esc(e.actor === 'system' ? 'System' : e.actor.startsWith('owner') ? 'Owner' : e.actor)}</td><td>${esc(AUDIT[e.action] || e.action)}</td><td>${esc(e.target)}</td><td>${esc(e.detail)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="sec">Nothing recorded yet.</p>'}</div>`;
   };
 
   // ------------------------------------------------------------- drawers
@@ -452,8 +481,9 @@
       return `<tr><td>${i.quantity} × ${esc(i.name)} <span class="sec">${esc(i.unit)}</span><br>${state}</td><td class="num">${money(i.price * i.quantity)}</td></tr>`;
     };
     openDrawer(`${head(`#${esc(o.code)}`, `${chip(o.status)} ${payChip(o)}`)}
+      ${o.privacyRemoved ? `<div class="note" style="margin-bottom:12px">${ic('lock', 18)}<span>Personal data of this order was deleted (privacy time limit or the customer deleted the account).</span></div>` : ''}
       ${o.problem ? `<div class="note bad" style="margin-bottom:12px">${ic('alert', 18)}<span>${esc(o.problem)}</span></div>` : ''}
-      <div class="card pad" style="margin-bottom:12px"><dl class="dlist"><dt>Customer</dt><dd>${esc(o.customer.name)}</dd><dt>Phone</dt><dd><a href="tel:${esc(o.customer.phone)}" style="text-decoration:underline">${esc(o.customer.phone)}</a></dd>
+      <div class="card pad" style="margin-bottom:12px"><dl class="dlist"><dt>Customer</dt><dd>${esc(o.customer.name || 'Deleted (privacy)')}</dd><dt>Phone</dt><dd><a href="tel:${esc(o.customer.phone)}" style="text-decoration:underline">${esc(o.customer.phone)}</a></dd>
         <dt>Address</dt><dd>${esc(o.address)}${o.area ? `, ${esc(o.area)}` : ''}</dd>${o.note ? `<dt>Note</dt><dd>${esc(o.note)}</dd>` : ''}<dt>Delivery</dt><dd>${o.slot ? `${when(o.slot.start)} – ${clock(o.slot.end)}` : 'As soon as possible'}</dd>
         ${o.handover ? `<dt>Handed over</dt><dd>${esc(o.handover)}</dd>` : ''}${o.feedback ? `<dt>Rider feedback</dt><dd>${esc(o.feedback)}</dd>` : ''}</dl>
         ${o.location ? `<div class="map" id="order-map" style="height:200px;margin-top:12px"></div><a class="btn ghost sm" style="margin-top:8px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${o.location.lat},${o.location.lng}">${ic('arrow_ur', 16)} Open in Google Maps</a>` : '<p class="sec" style="font-size:13px;margin-top:8px">No map position for this address.</p>'}</div>
@@ -482,6 +512,30 @@
       ]);
       map.fit();
     }
+  }
+
+  // ---- two-step login
+  async function openTwoStepOn() {
+    let data;
+    try { data = await api('POST', '/v1/owner/2fa/start'); } catch (error) { fail(error); return; }
+    let qr = '';
+    try {
+      const code = window.qrcode(0, 'M');
+      code.addData(data.uri);
+      code.make();
+      qr = code.createSvgTag(5, 8);
+    } catch { /* the secret below still works */ }
+    openDrawer(`${head('Switch on two-step login')}<form data-form="twoStepConfirm" class="card pad">
+      <p>1. Open your authenticator app and scan this code.</p><div style="display:flex;justify-content:center;margin:12px 0">${qr}</div>
+      <p class="sec" style="font-size:14px">Or type this key into the app:</p><div class="secret" style="font-size:15px;word-break:break-all">${esc(data.secret)}</div>
+      <label class="fl" for="t-code">2. Enter the six-digit code the app shows</label><input class="fi wide" id="t-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus>
+      <button class="btn" style="margin-top:18px" type="submit">Switch on</button></form>`);
+  }
+  function openTwoStepOff() {
+    openDrawer(`${head('Switch off two-step login')}<form data-form="twoStepOff" class="card pad"><p class="sec" style="font-size:14px">Without it, the password alone opens the dashboard.</p>
+      <label class="fl" for="o-pass">Password</label><input class="fi wide" id="o-pass" name="password" type="password" autocomplete="current-password" required autofocus>
+      <label class="fl" for="o-code">Code from the app</label><input class="fi wide" id="o-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required>
+      <button class="btn bad" style="margin-top:18px" type="submit">Switch off</button></form>`);
   }
 
   // ---- product form
@@ -539,6 +593,7 @@
   const reloadOrders = async () => { await refresh(false); if (S.page === 'orders' && S.ofilter !== 'open') { await loadDone(); $('#order-table').innerHTML = orderTable(filteredOrders()); } };
   const ACTIONS = {
     close: closeDrawer,
+    reload: () => location.reload(),
     logout: () => logout(),
     loginMode: (v) => renderLogin(v),
     go: (v) => { location.hash = v; },
@@ -547,6 +602,8 @@
     product: (v) => openProduct(v),
     category: openCategory,
     newStaff: openNewStaff,
+    twoStepOn: openTwoStepOn,
+    twoStepOff: openTwoStepOff,
     stockAttention: () => { S.pcat = 'attention'; location.hash = 'products'; },
     async storeOpen() {
       const open = !S.config.open;
@@ -605,13 +662,16 @@
     async login(form) {
       const f = new FormData(form);
       try {
-        const r = await api('POST', '/v1/owner/login', { email: f.get('email'), password: f.get('password') });
+        const r = await api('POST', '/v1/owner/login', { email: f.get('email'), password: f.get('password'), ...(f.get('code') ? { code: f.get('code') } : {}) });
         S.token = r.token;
         S.owner = r.owner;
         store.set('owner-token', r.token);
         store.set('owner', JSON.stringify(r.owner));
         startApp();
-      } catch (error) { renderLogin('login', error.code === 'already_set_up' ? error.message : error.message); }
+      } catch (error) {
+        if (error.code === 'code_required') renderLogin('code', '', { email: f.get('email'), password: f.get('password') });
+        else renderLogin(f.get('code') ? 'code' : 'login', error.message, f.get('code') ? { email: f.get('email'), password: f.get('password') } : {});
+      }
     },
     async setup(form) {
       const f = new FormData(form);
@@ -684,6 +744,32 @@
         const r = await api('POST', '/v1/owner/staff', { name: f.get('name'), phone: f.get('phone'), role: f.get('role') });
         await refresh(false);
         showPassword(r.staff, r.oneTimePassword);
+      } catch (error) { fail(error); }
+    },
+    async twoStepConfirm(form) {
+      try {
+        await api('POST', '/v1/owner/2fa/confirm', { code: new FormData(form).get('code') });
+        closeDrawer();
+        toast('Two-step login is on.');
+        loadPage();
+      } catch (error) { fail(error); }
+    },
+    async twoStepOff(form) {
+      const f = new FormData(form);
+      try {
+        await api('POST', '/v1/owner/2fa/off', { password: f.get('password'), code: f.get('code') });
+        closeDrawer();
+        toast('Two-step login is off.');
+        loadPage();
+      } catch (error) { fail(error); }
+    },
+    async privacyRun(form) {
+      const weeks = Number(new FormData(form).get('weeks'));
+      if (!confirm(`Delete name, phone, address and chat of all finished orders older than ${weeks} weeks? This cannot be undone.`)) return;
+      try {
+        const r = await api('POST', '/v1/owner/privacy/run', { weeks });
+        toast(`${r.removed} orders made anonymous.`);
+        loadPage();
       } catch (error) { fail(error); }
     },
     async staffMsg(form) {

@@ -103,6 +103,17 @@ jobs:
       - name: Publish the server
         if: steps.ready.outputs.ok == 'true'
         run: npx wrangler deploy -c wrangler.deploy.json
+      - name: Create the data key (once, only in Cloudflare)
+        if: steps.ready.outputs.ok == 'true'
+        # Personal data is stored encrypted with this key. It is made once and
+        # lives only in Cloudflare; it never appears in GitHub or in a log.
+        # Losing it means the encrypted data cannot be read any more.
+        run: |
+          if npx wrangler secret list -c wrangler.deploy.json | grep -q '"DATA_KEY"'; then
+            echo "The data key exists already."
+          else
+            openssl rand -base64 32 | tr -d '\n' | npx wrangler secret put DATA_KEY -c wrangler.deploy.json
+          fi
       - name: Store the setup key
         if: steps.ready.outputs.ok == 'true' && env.SETUP_KEY != ''
         run: echo "$SETUP_KEY" | npx wrangler secret put SETUP_KEY -c wrangler.deploy.json

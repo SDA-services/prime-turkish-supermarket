@@ -32,7 +32,8 @@ function check(name, condition, detail) {
 const stockOf = async (token, id) => (await call('GET', '/v1/owner/products', { token })).data.products.find((p) => p.id === id).stock;
 const customer = { name: 'Lina K.', phone: '+971500000003' };
 const address = { line: 'Residences 5, Apt 402', area: 'Bluewaters' };
-const order = (items) => call('POST', '/v1/orders', { body: { customer, address, items } });
+const shopper = (await call('POST', '/v1/auth/demo', { body: { name: 'Pay Tester' } })).data.token;
+const order = (items) => call('POST', '/v1/orders', { token: shopper, body: { customer, address, items } });
 const intentIdOf = async (owner, id) => {
   // The intent id is not sent to apps; the mock numbers intents in order, so look it up there by metadata.
   for (let n = 1; n < 200; n += 1) {

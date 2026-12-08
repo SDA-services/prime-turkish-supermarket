@@ -19,12 +19,15 @@ import {
   startPayment, syncPayment, verifyWebhook,
 } from './payments.js';
 import { dayStart, distanceKm, localModifier, money, publicShop, shopOf } from './shop.js';
+import { verifyIdToken } from './identity.js';
+import { lookupHash, seal, unseal } from './vault.js';
+import { totpCheck, totpSecret, totpUri } from './totp.js';
 
 const ACTIVE = ['packing', 'ready', 'onway', 'arrived'];
 const WORKABLE_SQL = WORKABLE.map((status) => `'${status}'`).join(', ');
 const routes = [];
 
-/** Registers a route. `role` is null (open), 'staff' or 'owner'. */
+/** Registers a route. `role` is null (open), 'customer', 'staff' or 'owner'. */
 function route(method, path, role, handler) {
   const names = [];
   const pattern = path.replace(/:(\w+)/g, (_, name) => {
@@ -49,20 +52,90 @@ async function getOrder(db, id) {
   return order;
 }
 
+/** Records an action of the owner (or the system) in the audit log. */
+const audit = (db, session, action, target = '', detail = '') =>
+  db.prepare('INSERT INTO audit_log (at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)')
+    .bind(now(), session ? `${session.role}:${session.id}` : 'system', action, String(target).slice(0, 80), String(detail).slice(0, 300))
+    .run();
+
+/** At most `max` calls per minute and caller for one kind of request. */
+async function limit(db, request, bucket, max) {
+  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local';
+  const key = `${bucket}:${ip}|${new Date().toISOString().slice(0, 16)}`;
+  const row = await db
+    .prepare('INSERT INTO geo_calls (key, n) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET n = n + 1 RETURNING n')
+    .bind(key)
+    .first();
+  if (row.n > max) throw new HttpError(429, 'too_many', 'Too many requests. Please wait a minute.');
+}
+
+/**
+ * Deletes the personal data of the given orders: name, phone, address,
+ * position, notes and the chat with the customer. Amounts and items stay
+ * (without any link to a person) for the shop's bookkeeping.
+ */
+async function forgetOrders(db, ids) {
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const marks = chunk.map(() => '?').join(', ');
+    await db.batch([
+      db.prepare(`DELETE FROM messages WHERE thread IN (${marks})`).bind(...chunk.map((id) => `order:${id}`)),
+      db.prepare(
+        `UPDATE orders SET pii = NULL, customer_name = '', customer_phone = '', area = '', address = '', note = '',
+           lat = NULL, lng = NULL, feedback = NULL, customer_id = NULL, pii_removed_at = ? WHERE id IN (${marks})`,
+      ).bind(now(), ...chunk),
+    ]);
+  }
+}
+
+/** Personal data of finished orders older than the shop's time limit (privacy.retentionWeeks, default 8). */
+async function removeOldPersonalData(env, db, sooner) {
+  const limitWeeks = Number(shopOf(env).privacy?.retentionWeeks ?? 8);
+  // The owner may delete earlier than the time limit, never later.
+  const weeks = sooner == null ? limitWeeks : Math.max(0, Math.min(limitWeeks, sooner));
+  const cutoff = new Date(Date.now() - weeks * 7 * 86_400_000).toISOString();
+  const rows = await all(
+    db.prepare(
+      `SELECT id FROM orders WHERE pii_removed_at IS NULL AND status IN ('delivered', 'returned', 'cancelled')
+         AND COALESCE(finished_at, created_at) < ? LIMIT 500`,
+    ).bind(cutoff),
+  );
+  if (rows.length) {
+    await forgetOrders(db, rows.map((r) => r.id));
+    await audit(db, null, 'privacy_cleanup', '', `Personal data of ${rows.length} orders older than ${weeks} weeks deleted`);
+  }
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now()).run();
+  return rows.length;
+}
+
 const getItems = (db, orderId) =>
   all(db.prepare('SELECT * FROM order_items WHERE order_id = ? ORDER BY rowid').bind(orderId));
 
+/**
+ * Personal data of an order: decrypted from `pii`. Orders from before the
+ * encryption still have it in the plain columns. Empty once it was deleted.
+ */
+async function personal(env, order) {
+  if (order.pii_removed_at) return { name: '', phone: '', area: '', address: '', note: '', lat: null, lng: null };
+  const sealed = order.pii ? await unseal(env, order.pii) : null;
+  if (sealed) return sealed;
+  return { name: order.customer_name, phone: order.customer_phone, area: order.area, address: order.address, note: order.note, lat: order.lat, lng: order.lng };
+}
+
 /** The order in the form the apps receive. Never contains the tracking token. */
-function shapeOrder(order, items, { forCustomer = false } = {}) {
+async function shapeOrder(env, order, items, { forCustomer = false } = {}) {
+  const pii = await personal(env, order);
   const shaped = {
     id: order.id,
     code: order.code,
     status: order.status,
-    customer: { name: order.customer_name, ...(forCustomer ? {} : { phone: order.customer_phone }) },
-    area: order.area,
-    address: order.address,
-    note: order.note,
-    location: order.lat == null ? null : { lat: order.lat, lng: order.lng },
+    customer: { name: pii.name, ...(forCustomer ? {} : { phone: pii.phone }) },
+    area: pii.area,
+    address: pii.address,
+    note: pii.note,
+    location: pii.lat == null ? null : { lat: pii.lat, lng: pii.lng },
+    // Personal data is deleted after the shop's time limit or when the customer deletes the account.
+    privacyRemoved: Boolean(order.pii_removed_at),
     deliverNow: Boolean(order.deliver_now),
     slot: order.slot_start ? { start: order.slot_start, end: order.slot_end } : null,
     subtotal: order.subtotal,
@@ -129,13 +202,20 @@ function restockStatements(db, items) {
     );
 }
 
-const addMessage = (db, thread, sender, body) =>
-  db.prepare('INSERT INTO messages (thread, sender, body, created_at) VALUES (?, ?, ?, ?)').bind(thread, sender, body, now());
+/** A chat message as a prepared statement; the text is stored encrypted. */
+const addMessage = async (env, db, thread, sender, body) =>
+  db.prepare('INSERT INTO messages (thread, sender, body, created_at) VALUES (?, ?, ?, ?)').bind(thread, sender, await seal(env, body), now());
 
-const getMessages = async (db, thread) =>
-  (await all(db.prepare('SELECT id, sender, body, created_at FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 200').bind(thread)))
-    .reverse()
-    .map((m) => ({ id: m.id, from: m.sender, text: m.body, at: m.created_at }));
+const getMessages = async (env, db, thread) => {
+  const rows = (await all(db.prepare('SELECT id, sender, body, created_at FROM messages WHERE thread = ? ORDER BY id DESC LIMIT 200').bind(thread))).reverse();
+  return Promise.all(rows.map(async (m) => ({
+    id: m.id,
+    from: m.sender,
+    // Older messages were stored before encryption.
+    text: String(m.body).startsWith('v1.') ? (await unseal(env, m.body)) ?? '' : m.body,
+    at: m.created_at,
+  })));
+};
 
 function staffProfile(row) {
   return {
@@ -171,7 +251,7 @@ async function cancelOrder(env, db, id, reason, message = 'The store cancelled t
     .bind(reason, now(), id)
     .run();
   if (!result.meta.changes) throw new HttpError(409, 'wrong_status', 'This order can no longer be cancelled.');
-  await db.batch([...restockStatements(db, await getItems(db, id)), addMessage(db, `order:${id}`, 'system', message)]);
+  await db.batch([...restockStatements(db, await getItems(db, id)), await addMessage(env, db, `order:${id}`, 'system', message)]);
   let order = await getOrder(db, id);
   if (order.payment_status === PAYMENT.authorized || order.payment_status === PAYMENT.pending) {
     order = await releasePayment(env, db, order);
@@ -191,16 +271,6 @@ route('GET', '/v1/config', null, async ({ db, env }) => json({ shop: publicShop(
 
 // ------------------------------------------------------------ address search
 // The apps never hold the Google server key: they ask this server, which asks Google.
-
-async function geoLimit(db, request) {
-  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local';
-  const key = `${ip}|${new Date().toISOString().slice(0, 16)}`;
-  const row = await db
-    .prepare('INSERT INTO geo_calls (key, n) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET n = n + 1 RETURNING n')
-    .bind(key)
-    .first();
-  if (row.n > 30) throw new HttpError(429, 'too_many', 'Too many address searches. Please wait a minute.');
-}
 
 async function geocode(env, params) {
   if (!env.GOOGLE_MAPS_SERVER_KEY) throw new HttpError(503, 'maps_off', 'Address search is not set up for this shop.');
@@ -223,14 +293,14 @@ async function geocode(env, params) {
 route('GET', '/v1/geo/reverse', null, async ({ db, env, request, url }) => {
   const lat = coordinate(Number(url.searchParams.get('lat')), 'lat', 90);
   const lng = coordinate(Number(url.searchParams.get('lng')), 'lng', 180);
-  await geoLimit(db, request);
+  await limit(db, request, 'geo', 30);
   const results = await geocode(env, { latlng: `${lat},${lng}` });
   return json({ result: results[0] || null });
 });
 
 route('GET', '/v1/geo/search', null, async ({ db, env, request, url }) => {
   const q = text(url.searchParams.get('q') || '', 'q', { max: 120 });
-  await geoLimit(db, request);
+  await limit(db, request, 'geo', 30);
   const shop = shopOf(env);
   // Prefer results around the store: a box of the delivery radius.
   const r = Math.max(shop.delivery?.radiusKm || 10, 5) / 111;
@@ -259,10 +329,13 @@ route('GET', '/v1/catalog', null, async ({ db }) => {
   });
 });
 
-route('POST', '/v1/orders', null, async ({ db, env, body }) => {
+route('POST', '/v1/orders', 'customer', async ({ db, env, request, body, customer }) => {
+  await limit(db, request, 'order', 10);
   const input = await body();
-  const customerName = text(input.customer?.name, 'customer.name', { max: 80 });
-  const customerPhone = text(input.customer?.phone, 'customer.phone', { max: 30 });
+  // Name and phone from the order, or from the customer's account.
+  const profile = (await unseal(env, customer.profile)) || {};
+  const customerName = text(input.customer?.name || profile.name, 'customer.name', { max: 80 });
+  const customerPhone = text(input.customer?.phone || profile.phone, 'customer.phone', { max: 30 });
   const address = text(input.address?.line, 'address.line', { max: 200 });
   const area = text(input.address?.area, 'address.area', { max: 80, required: false });
   const note = text(input.note, 'note', { max: 300, required: false });
@@ -305,18 +378,26 @@ route('POST', '/v1/orders', null, async ({ db, env, body }) => {
   const tokenHash = await sha256(token);
   const time = now();
   const orderId = '(SELECT id FROM orders WHERE tracking_token_hash = ?)';
+  // Personal data only encrypted; the plain columns stay empty.
+  const pii = await seal(env, { name: customerName, phone: customerPhone, area, address, note, lat, lng });
 
   try {
     // One transaction: if any product runs out in this very moment, nothing is saved.
     await db.batch([
       db
         .prepare(
-          `INSERT INTO orders (tracking_token_hash, customer_name, customer_phone, area, address, note, lat, lng, deliver_now,
+          `INSERT INTO orders (tracking_token_hash, customer_id, pii, customer_name, customer_phone, area, address, note, lat, lng, deliver_now,
              slot_start, slot_end, subtotal, delivery_fee, total, payment_status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, '', '', '', '', '', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .bind(tokenHash, customerName, customerPhone, area, address, note, lat, lng, bool(!slotStart), slotStart || null, slotEnd || null,
+        .bind(tokenHash, customer.id, pii, bool(!slotStart), slotStart || null, slotEnd || null,
           subtotal, fee, subtotal + fee, env.PAYMENTS === 'stripe' ? 'pending' : 'test', time),
+      // The account remembers name, phone and the last address for the next order.
+      db.prepare('UPDATE customers SET profile = ?, address = ? WHERE id = ?').bind(
+        await seal(env, { ...profile, name: customerName, phone: customerPhone }),
+        await seal(env, { line: address, area, note, lat, lng, ...(input.address?.label ? { label: String(input.address.label).slice(0, 30) } : {}) }),
+        customer.id,
+      ),
       db.prepare(`UPDATE orders SET code = ? || '-' || (2000 + id) WHERE tracking_token_hash = ?`).bind(shopOf(env).orderPrefix || 'BQ', tokenHash),
       ...products.flatMap((p) => [
         db
@@ -344,20 +425,21 @@ route('POST', '/v1/orders', null, async ({ db, env, body }) => {
     }
   }
   // The token is shown once. The app keeps it to follow the order.
-  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }), trackingToken: token, payment }, 201);
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }), trackingToken: token, payment }, 201);
 });
 
 /** Opens an order for the customer who holds its tracking token. */
 async function trackedOrder(db, id, request, url) {
   const token = request.headers.get('x-tracking-token') || url.searchParams.get('token') || '';
   const order = await getOrder(db, id);
-  if (!token || (await sha256(token)) !== order.tracking_token_hash) {
-    throw new HttpError(404, 'not_found', 'This order does not exist.');
-  }
-  return order;
+  if (token && (await sha256(token)) === order.tracking_token_hash) return order;
+  // A logged-in customer may open their own orders without the token.
+  const session = await sessionFrom(request, db);
+  if (session?.role === 'customer' && order.customer_id === session.id) return order;
+  throw new HttpError(404, 'not_found', 'This order does not exist.');
 }
 
-route('GET', '/v1/orders/:id', null, async ({ db, params, request, url }) => {
+route('GET', '/v1/orders/:id', null, async ({ env, db, params, request, url }) => {
   const order = await trackedOrder(db, params.id, request, url);
   let rider = null;
   if (order.staff_id) {
@@ -370,14 +452,14 @@ route('GET', '/v1/orders/:id', null, async ({ db, params, request, url }) => {
       location: driving && staff.share_location && staff.lat != null ? { lat: staff.lat, lng: staff.lng, at: staff.located_at } : null,
     };
   }
-  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }), rider });
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }), rider });
 });
 
 /** The app reports that the payment sheet finished. The server asks Stripe what really happened. */
 route('POST', '/v1/orders/:id/payment', null, async ({ db, env, params, request, url }) => {
   let order = await trackedOrder(db, params.id, request, url);
   if (paymentsOn(env) && order.payment_status === PAYMENT.pending) order = await syncPayment(env, db, order);
-  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }) });
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }) });
 });
 
 /** The customer closed the payment sheet without paying: the order is dropped and its stock freed. */
@@ -388,24 +470,156 @@ route('POST', '/v1/orders/:id/abandon', null, async ({ db, env, params, request,
     throw new HttpError(409, 'already_paid', 'This order is already paid.');
   }
   order = await cancelOrder(env, db, order.id, 'Not paid', 'The order was not paid and has been dropped.');
-  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }) });
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }) });
 });
 
-route('GET', '/v1/orders/:id/messages', null, async ({ db, params, request, url }) => {
+route('GET', '/v1/orders/:id/messages', null, async ({ env, db, params, request, url }) => {
   const order = await trackedOrder(db, params.id, request, url);
-  return json({ messages: await getMessages(db, `order:${order.id}`) });
+  return json({ messages: await getMessages(env, db, `order:${order.id}`) });
 });
 
-route('POST', '/v1/orders/:id/messages', null, async ({ db, params, request, url, body }) => {
+route('POST', '/v1/orders/:id/messages', null, async ({ env, db, params, request, url, body }) => {
   const order = await trackedOrder(db, params.id, request, url);
   const message = text((await body()).text, 'text', { max: 1000 });
-  await addMessage(db, `order:${order.id}`, 'customer', message).run();
-  return json({ messages: await getMessages(db, `order:${order.id}`) }, 201);
+  await (await addMessage(env, db, `order:${order.id}`, 'customer', message)).run();
+  return json({ messages: await getMessages(env, db, `order:${order.id}`) }, 201);
+});
+
+// ------------------------------------------------------------ customer accounts
+// Customers sign in with Apple or Google. The account keeps name, phone and
+// the last address (encrypted). The customer can delete it at any time; then
+// the account and all personal data of its orders are removed.
+
+async function customerOut(env, row) {
+  const profile = (await unseal(env, row.profile)) || {};
+  const address = await unseal(env, row.address);
+  return {
+    id: row.id,
+    provider: row.provider,
+    name: profile.name || '',
+    phone: profile.phone || '',
+    email: profile.email || '',
+    address: address || null,
+    since: row.created_at,
+  };
+}
+
+async function signIn(env, db, provider, subject, details) {
+  const identity = await lookupHash(env, `${provider}:${subject}`);
+  const time = now();
+  let row = await db.prepare('SELECT * FROM customers WHERE identity = ?').bind(identity).first();
+  if (!row) {
+    const profile = await seal(env, { name: details.name || '', email: details.email || '', phone: '' });
+    await db.prepare('INSERT INTO customers (identity, provider, profile, created_at, last_login_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(identity, provider, profile, time, time).run();
+  } else {
+    // Apple sends the name only at the very first sign-in: keep what the account has.
+    const profile = (await unseal(env, row.profile)) || {};
+    const next = { ...profile, name: profile.name || details.name || '', email: details.email || profile.email || '' };
+    await db.prepare('UPDATE customers SET profile = ?, last_login_at = ? WHERE id = ?').bind(await seal(env, next), time, row.id).run();
+  }
+  row = await db.prepare('SELECT * FROM customers WHERE identity = ?').bind(identity).first();
+  return json({ ...(await createSession(db, 'customer', row.id)), customer: await customerOut(env, row) });
+}
+
+route('POST', '/v1/auth/google', null, async ({ db, env, request, body }) => {
+  await limit(db, request, 'auth', 20);
+  const input = await body();
+  const who = await verifyIdToken(env, 'google', text(input.idToken, 'idToken', { max: 8000 }));
+  return signIn(env, db, 'google', who.subject, { name: who.name, email: who.emailVerified ? who.email : '' });
+});
+
+route('POST', '/v1/auth/apple', null, async ({ db, env, request, body }) => {
+  await limit(db, request, 'auth', 20);
+  const input = await body();
+  const who = await verifyIdToken(env, 'apple', text(input.identityToken, 'identityToken', { max: 8000 }), {
+    nonce: text(input.nonce, 'nonce', { max: 200 }),
+  });
+  const name = [input.givenName, input.familyName].filter((part) => typeof part === 'string' && part.trim()).join(' ').slice(0, 80);
+  return signIn(env, db, 'apple', who.subject, { name, email: who.email });
+});
+
+/**
+ * Sign in with Apple on Android runs in the browser. Apple posts the result
+ * here; this page hands it back to the app (see the sign_in_with_apple package).
+ */
+route('POST', '/v1/auth/apple/callback', null, async ({ request, env }) => {
+  const form = await request.text();
+  if (form.length > 20_000) throw new HttpError(413, 'too_large', 'The answer from Apple is too large.');
+  const app = shopOf(env).apps?.customer?.androidId || '';
+  return new Response(null, { status: 303, headers: { location: `intent://callback?${form}#Intent;package=${app};scheme=signinwithapple;end` } });
+});
+
+/** Demo login without Apple or Google, only where DEMO_LOGIN is "yes" (local demonstrations and tests). */
+route('POST', '/v1/auth/demo', null, async ({ db, env, request, body }) => {
+  if (env.DEMO_LOGIN !== 'yes') throw new HttpError(404, 'not_found', 'There is nothing at this address.');
+  await limit(db, request, 'auth', 20);
+  const input = await body();
+  const device = text(input.device, 'device', { max: 100, required: false }) || randomToken(12);
+  return signIn(env, db, 'demo', device, { name: text(input.name, 'name', { max: 80, required: false }) });
+});
+
+route('GET', '/v1/me', 'customer', async ({ env, customer }) => json({ customer: await customerOut(env, customer) }));
+
+route('PATCH', '/v1/me', 'customer', async ({ db, env, customer, body }) => {
+  const input = await body();
+  const profile = (await unseal(env, customer.profile)) || {};
+  if (input.name !== undefined) profile.name = text(input.name, 'name', { max: 80, required: false });
+  if (input.phone !== undefined) profile.phone = text(input.phone, 'phone', { max: 30, required: false });
+  await db.prepare('UPDATE customers SET profile = ? WHERE id = ?').bind(await seal(env, profile), customer.id).run();
+  return json({ customer: await customerOut(env, await db.prepare('SELECT * FROM customers WHERE id = ?').bind(customer.id).first()) });
+});
+
+route('PUT', '/v1/me/address', 'customer', async ({ db, env, customer, body }) => {
+  const input = await body();
+  const address = {
+    label: text(input.label, 'label', { max: 30, required: false }) || 'Home',
+    line: text(input.line, 'line', { max: 200 }),
+    area: text(input.area, 'area', { max: 80, required: false }),
+    note: text(input.note, 'note', { max: 300, required: false }),
+    lat: input.lat == null ? null : coordinate(input.lat, 'lat', 90),
+    lng: input.lng == null ? null : coordinate(input.lng, 'lng', 180),
+  };
+  await db.prepare('UPDATE customers SET address = ? WHERE id = ?').bind(await seal(env, address), customer.id).run();
+  return json({ address });
+});
+
+route('GET', '/v1/me/orders', 'customer', async ({ db, env, customer }) => {
+  const orders = await all(db.prepare('SELECT * FROM orders WHERE customer_id = ? ORDER BY created_at DESC LIMIT 50').bind(customer.id));
+  return json({ orders: await Promise.all(orders.map(async (o) => shapeOrder(env, o, await getItems(db, o.id), { forCustomer: true }))) });
+});
+
+route('POST', '/v1/me/logout', 'customer', async ({ db, session }) => {
+  await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash).run();
+  return json({ ok: true });
+});
+
+/**
+ * The customer deletes the account: the account, its logins and all personal
+ * data of its orders are removed from the database for good. Amounts and items
+ * of past orders stay without any link to the person (bookkeeping).
+ */
+route('DELETE', '/v1/me', 'customer', async ({ db, customer }) => {
+  const open = await db
+    .prepare(`SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('new', 'packing', 'ready', 'onway', 'arrived')`)
+    .bind(customer.id)
+    .first();
+  if (open.n) throw new HttpError(409, 'open_orders', 'You have an order on its way. You can delete your account once it is delivered.');
+  const orders = await all(db.prepare('SELECT id FROM orders WHERE customer_id = ?').bind(customer.id));
+  await forgetOrders(db, orders.map((o) => o.id));
+  await db.batch([
+    db.prepare(`DELETE FROM sessions WHERE role = 'customer' AND subject_id = ?`).bind(customer.id),
+    db.prepare('UPDATE orders SET customer_id = NULL WHERE customer_id = ?').bind(customer.id),
+    db.prepare('DELETE FROM customers WHERE id = ?').bind(customer.id),
+  ]);
+  await audit(db, null, 'account_deleted', '', `A customer deleted their account (${orders.length} orders made anonymous)`);
+  return json({ deleted: true });
 });
 
 // -------------------------------------------------------- riders and packers
 
-route('POST', '/v1/staff/login', null, async ({ db, body }) => {
+route('POST', '/v1/staff/login', null, async ({ db, request, body }) => {
+  await limit(db, request, 'auth', 20);
   const input = await body();
   const code = text(input.staffId, 'staffId', { max: 40 }).toUpperCase();
   const password = text(input.password, 'password', { max: 200 });
@@ -461,20 +675,20 @@ route('GET', '/v1/staff/orders', 'staff', async ({ db, env, session }) => {
       .bind(session.id, today),
   );
   const shaped = [];
-  for (const order of orders) shaped.push(shapeOrder(order, await getItems(db, order.id)));
+  for (const order of orders) shaped.push(await shapeOrder(env, order, await getItems(db, order.id)));
   return json({ orders: shaped });
 });
 
-route('GET', '/v1/staff/orders/:id', 'staff', async ({ db, session, params }) => {
+route('GET', '/v1/staff/orders/:id', 'staff', async ({ env, db, session, params }) => {
   const order = await getOrder(db, params.id);
   if (order.staff_id !== session.id && !(order.status === 'new' && order.staff_id == null)) {
     throw new HttpError(403, 'not_yours', 'This order belongs to someone else.');
   }
   if (!WORKABLE.includes(order.payment_status)) throw new HttpError(404, 'not_found', 'This order does not exist.');
-  return json({ order: shapeOrder(order, await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ env, db, session, params }) => {
   const order = await getOrder(db, params.id);
   // Whoever confirms first gets the order.
   const result = await db
@@ -485,24 +699,24 @@ route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ db, session, par
     .bind(session.id, now(), order.id)
     .run();
   if (!result.meta.changes) throw new HttpError(409, 'taken', 'Someone else already took this order.');
-  await addMessage(db, `order:${order.id}`, 'system', 'Your order was confirmed and is being packed.').run();
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your order was confirmed and is being packed.')).run();
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/decline', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/decline', 'staff', async ({ env, db, session, params, body }) => {
   const order = await getOrder(db, params.id);
   const reason = text((await body()).reason, 'reason', { max: 200 });
   if (order.status !== 'new') throw new HttpError(409, 'wrong_status', 'Only a new order can be passed on.');
   await db.batch([
     db.prepare('INSERT OR REPLACE INTO order_declines (order_id, staff_id, reason, created_at) VALUES (?, ?, ?, ?)').bind(order.id, session.id, reason, now()),
     db.prepare(`UPDATE orders SET staff_id = NULL WHERE id = ? AND staff_id = ? AND status = 'new'`).bind(order.id, session.id),
-    addMessage(db, `staff:${session.id}`, 'staff', `I can't take ${order.code}: ${reason}.`),
+    await addMessage(env, db, `staff:${session.id}`, 'staff', `I can't take ${order.code}: ${reason}.`),
   ]);
   return json({ ok: true });
 });
 
 /** While packing: tick an item, untick it, replace it or take it off the order. */
-route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ env, db, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   if (order.status !== 'packing') throw new HttpError(409, 'wrong_status', 'Items can only be changed while packing.');
   const input = await body();
@@ -520,7 +734,7 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ db, ses
     await db.batch([
       setState('removed'),
       // The reserved pieces are not on the shelf, so nothing goes back into stock.
-      addMessage(db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I removed it and you get the money back.`),
+      await addMessage(env, db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I removed it and you get the money back.`),
     ]);
   } else if (input.action === 'replace') {
     if (done) throw new HttpError(409, 'already_handled', 'This item was already replaced or removed.');
@@ -536,7 +750,7 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ db, ses
              WHERE order_id = ? AND product_id = ?`,
           )
           .bind(replacement.id, replacement.name, replacement.unit, replacement.price, order.id, item.product_id),
-        addMessage(db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I packed ${replacement.name} instead. Tell me if that is not okay.`),
+        await addMessage(env, db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I packed ${replacement.name} instead. Tell me if that is not okay.`),
       ]);
     } catch (error) {
       if (String(error?.message || error).includes('CHECK')) throw new HttpError(409, 'out_of_stock', 'The replacement is out of stock too.');
@@ -546,7 +760,7 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ db, ses
     throw new HttpError(400, 'bad_action', '"action" must be packed, unpacked, replace or remove.');
   }
   await recalculate(db, order.id);
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
 route('POST', '/v1/staff/orders/:id/packed', 'staff', async ({ db, env, session, params }) => {
@@ -557,46 +771,46 @@ route('POST', '/v1/staff/orders/:id/packed', 'staff', async ({ db, env, session,
   // Now the real amount is known: charge it. Fails without moving the order on.
   if (paymentsOn(env)) await capturePayment(env, db, order);
   await advance(db, order, session.id, ['packing'], 'ready', { packed_at: now() });
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/start', 'staff', async ({ db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/start', 'staff', async ({ env, db, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   await advance(db, order, session.id, ['ready'], 'onway', { started_at: now() });
-  await addMessage(db, `order:${order.id}`, 'system', 'Your order is on the way.').run();
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your order is on the way.')).run();
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/arrive', 'staff', async ({ db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/arrive', 'staff', async ({ env, db, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   await advance(db, order, session.id, ['onway'], 'arrived', { arrived_at: now() });
-  await addMessage(db, `order:${order.id}`, 'system', 'Your rider has arrived.').run();
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your rider has arrived.')).run();
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/complete', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/complete', 'staff', async ({ env, db, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   const input = await body();
   const handover = text(input.handover, 'handover', { max: 80 });
   const note = text(input.note, 'note', { max: 300, required: false });
   await advance(db, order, session.id, ['arrived'], 'delivered', { handover: note ? `${handover} · ${note}` : handover, finished_at: now() });
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
 /** The customer could not be reached: the order goes back to the store and into stock. */
-route('POST', '/v1/staff/orders/:id/unreachable', 'staff', async ({ db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/unreachable', 'staff', async ({ env, db, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   await advance(db, order, session.id, ['onway', 'arrived'], 'returned', {
     problem: 'Customer not reachable', handover: 'Not delivered · returned to store', finished_at: now(),
   });
   await db.batch([
     ...restockStatements(db, await getItems(db, order.id)),
-    addMessage(db, `staff:${session.id}`, 'staff', `${order.code}: customer not reachable. I'm bringing the order back.`),
+    await addMessage(env, db, `staff:${session.id}`, 'staff', `${order.code}: customer not reachable. I'm bringing the order back.`),
   ]);
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/problem', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/problem', 'staff', async ({ env, db, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   if (!ACTIVE.includes(order.status)) throw new HttpError(409, 'wrong_status', 'A problem can only be reported for an order in progress.');
   const input = await body();
@@ -604,12 +818,12 @@ route('POST', '/v1/staff/orders/:id/problem', 'staff', async ({ db, session, par
   const note = text(input.note, 'note', { max: 300, required: false });
   await db.batch([
     db.prepare('UPDATE orders SET problem = ? WHERE id = ?').bind(reason, order.id),
-    addMessage(db, `staff:${session.id}`, 'staff', note ? `${order.code}: ${reason}. ${note}` : `${order.code}: ${reason}.`),
+    await addMessage(env, db, `staff:${session.id}`, 'staff', note ? `${order.code}: ${reason}. ${note}` : `${order.code}: ${reason}.`),
   ]);
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/feedback', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/feedback', 'staff', async ({ env, db, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   if (order.status !== 'delivered' && order.status !== 'returned') throw new HttpError(409, 'wrong_status', 'Feedback is given after the delivery.');
   const input = await body();
@@ -618,7 +832,7 @@ route('POST', '/v1/staff/orders/:id/feedback', 'staff', async ({ db, session, pa
   const parts = [...tags, ...(note ? [note] : [])];
   if (!parts.length) throw new HttpError(400, 'empty', 'Pick a point or write a note first.');
   await db.prepare('UPDATE orders SET feedback = ? WHERE id = ?').bind(parts.join(' · '), order.id).run();
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
 /** Chats of a rider: `store`, or the id of one of their orders. */
@@ -628,13 +842,13 @@ async function staffThread(db, session, chat) {
   return `order:${order.id}`;
 }
 
-route('GET', '/v1/staff/chats/:chat', 'staff', async ({ db, session, params }) =>
-  json({ messages: await getMessages(db, await staffThread(db, session, params.chat)) }));
+route('GET', '/v1/staff/chats/:chat', 'staff', async ({ env, db, session, params }) =>
+  json({ messages: await getMessages(env, db, await staffThread(db, session, params.chat)) }));
 
-route('POST', '/v1/staff/chats/:chat', 'staff', async ({ db, session, params, body }) => {
+route('POST', '/v1/staff/chats/:chat', 'staff', async ({ env, db, session, params, body }) => {
   const thread = await staffThread(db, session, params.chat);
-  await addMessage(db, thread, 'staff', text((await body()).text, 'text', { max: 1000 })).run();
-  return json({ messages: await getMessages(db, thread) }, 201);
+  await (await addMessage(env, db, thread, 'staff', text((await body()).text, 'text', { max: 1000 }))).run();
+  return json({ messages: await getMessages(env, db, thread) }, 201);
 });
 
 // ------------------------------------------------------------- store owner
@@ -664,14 +878,81 @@ route('POST', '/v1/setup', null, async ({ db, env, body }) => {
   return json({ ok: true }, 201);
 });
 
-route('POST', '/v1/owner/login', null, async ({ db, body }) => {
+route('POST', '/v1/owner/login', null, async ({ db, env, request, body }) => {
+  await limit(db, request, 'auth', 20);
   const input = await body();
   const email = text(input.email, 'email', { max: 120 }).toLowerCase();
   const password = text(input.password, 'password', { max: 200 });
   const row = await db.prepare('SELECT * FROM owners WHERE email = ?').bind(email).first();
   await checkLogin(db, 'owners', row, password);
-  return json({ ...(await createSession(db, 'owner', row.id)), owner: { email: row.email, name: row.name } });
+  // Two-step login: after the password, the six-digit code from the authenticator app.
+  if (row.totp_on) {
+    if (!input.code) throw new HttpError(401, 'code_required', 'Enter the six-digit code from your authenticator app.');
+    if (!(await totpCheck(await unseal(env, row.totp), input.code))) {
+      await db.prepare('UPDATE owners SET failed_logins = failed_logins + 1 WHERE id = ?').bind(row.id).run();
+      throw new HttpError(401, 'wrong_code', 'The code is not correct.');
+    }
+  }
+  const session = await createSession(db, 'owner', row.id);
+  await audit(db, { role: 'owner', id: row.id }, 'login');
+  return json({ ...session, owner: { email: row.email, name: row.name, twoStep: Boolean(row.totp_on) } });
 });
+
+route('GET', '/v1/owner/security', 'owner', async ({ db, session }) => {
+  const row = await db.prepare('SELECT totp_on FROM owners WHERE id = ?').bind(session.id).first();
+  return json({ twoStep: Boolean(row.totp_on) });
+});
+
+/** Starts the two-step login: a new secret for the authenticator app. Active only after /confirm. */
+route('POST', '/v1/owner/2fa/start', 'owner', async ({ db, env, session }) => {
+  const row = await db.prepare('SELECT email, totp_on FROM owners WHERE id = ?').bind(session.id).first();
+  if (row.totp_on) throw new HttpError(409, 'already_on', 'Two-step login is already switched on.');
+  const secret = totpSecret();
+  await db.prepare('UPDATE owners SET totp = ? WHERE id = ?').bind(await seal(env, secret), session.id).run();
+  return json({ secret, uri: totpUri(secret, row.email, `${shopOf(env).shortName} Dashboard`) });
+});
+
+route('POST', '/v1/owner/2fa/confirm', 'owner', async ({ db, env, session, body }) => {
+  const row = await db.prepare('SELECT totp FROM owners WHERE id = ?').bind(session.id).first();
+  if (!row.totp || !(await totpCheck(await unseal(env, row.totp), (await body()).code))) {
+    throw new HttpError(400, 'wrong_code', 'The code is not correct. Check the time on your phone and try again.');
+  }
+  await db.prepare('UPDATE owners SET totp_on = 1 WHERE id = ?').bind(session.id).run();
+  await audit(db, session, 'two_step_on');
+  return json({ twoStep: true });
+});
+
+route('POST', '/v1/owner/2fa/off', 'owner', async ({ db, env, session, body }) => {
+  const input = await body();
+  const row = await db.prepare('SELECT * FROM owners WHERE id = ?').bind(session.id).first();
+  await checkLogin(db, 'owners', row, text(input.password, 'password', { max: 200 }));
+  if (row.totp_on && !(await totpCheck(await unseal(env, row.totp), input.code))) throw new HttpError(400, 'wrong_code', 'The code is not correct.');
+  await db.prepare('UPDATE owners SET totp_on = 0, totp = NULL WHERE id = ?').bind(session.id).run();
+  await audit(db, session, 'two_step_off');
+  return json({ twoStep: false });
+});
+
+/** Privacy: time limit and "delete now" for the dashboard. */
+route('GET', '/v1/owner/privacy', 'owner', async ({ db, env }) => {
+  const weeks = Number(shopOf(env).privacy?.retentionWeeks ?? 8);
+  const [kept, removed, customers] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM orders WHERE pii_removed_at IS NULL").first(),
+    db.prepare('SELECT COUNT(*) AS n FROM orders WHERE pii_removed_at IS NOT NULL').first(),
+    db.prepare('SELECT COUNT(*) AS n FROM customers').first(),
+  ]);
+  return json({ retentionWeeks: weeks, ordersWithPersonalData: kept.n, ordersAnonymous: removed.n, customerAccounts: customers.n });
+});
+
+route('POST', '/v1/owner/privacy/run', 'owner', async ({ db, env, session, body }) => {
+  const input = await body();
+  const weeks = input.weeks == null ? null : integer(input.weeks, 'weeks', { min: 0, max: 520 });
+  const removed = await removeOldPersonalData(env, db, weeks);
+  await audit(db, session, 'privacy_run', '', `${removed} orders made anonymous`);
+  return json({ removed });
+});
+
+route('GET', '/v1/owner/audit', 'owner', async ({ db }) =>
+  json({ entries: (await all(db.prepare('SELECT at, actor, action, target, detail FROM audit_log ORDER BY id DESC LIMIT 200'))) }));
 
 route('POST', '/v1/owner/logout', 'owner', async ({ db, session }) => {
   await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash).run();
@@ -683,7 +964,7 @@ route('GET', '/v1/owner/store', 'owner', async ({ db }) => {
   return json({ store: { name: store.name, open: Boolean(store.is_open), freeDeliveryFrom: store.free_delivery_from, deliveryFee: store.delivery_fee } });
 });
 
-route('PATCH', '/v1/owner/store', 'owner', async ({ db, body }) => {
+route('PATCH', '/v1/owner/store', 'owner', async ({ db, body, session }) => {
   const input = await body();
   const sets = [];
   const values = [];
@@ -694,10 +975,11 @@ route('PATCH', '/v1/owner/store', 'owner', async ({ db, body }) => {
   if (!sets.length) throw new HttpError(400, 'nothing_to_change', 'Nothing to change.');
   await db.prepare(`UPDATE store SET ${sets.join(', ')}, updated_at = ? WHERE id = 1`).bind(...values, now()).run();
   const store = await getStore(db);
+  await audit(db, session, 'store_changed', '');
   return json({ store: { name: store.name, open: Boolean(store.is_open), freeDeliveryFrom: store.free_delivery_from, deliveryFee: store.delivery_fee } });
 });
 
-route('GET', '/v1/owner/orders', 'owner', async ({ db, url }) => {
+route('GET', '/v1/owner/orders', 'owner', async ({ env, db, url }) => {
   const status = url.searchParams.get('status');
   const since = url.searchParams.get('since') || new Date(Date.now() - 7 * 86_400_000).toISOString();
   const groups = { open: ['new', ...ACTIVE], done: ['delivered', 'returned', 'cancelled'] };
@@ -707,15 +989,15 @@ route('GET', '/v1/owner/orders', 'owner', async ({ db, url }) => {
       ? db.prepare(`SELECT * FROM orders WHERE created_at >= ? AND status IN (${statuses.map(() => '?').join(', ')}) ORDER BY created_at DESC LIMIT 300`).bind(since, ...statuses)
       : db.prepare('SELECT * FROM orders WHERE created_at >= ? ORDER BY created_at DESC LIMIT 300').bind(since),
   );
-  return json({ orders: orders.map((order) => shapeOrder(order, null)) });
+  return json({ orders: await Promise.all(orders.map((order) => shapeOrder(env, order, null))) });
 });
 
-route('GET', '/v1/owner/orders/:id', 'owner', async ({ db, params }) => {
+route('GET', '/v1/owner/orders/:id', 'owner', async ({ env, db, params }) => {
   const order = await getOrder(db, params.id);
   const refunds = await all(db.prepare('SELECT amount, reason, status, created_at FROM refunds WHERE order_id = ? ORDER BY id').bind(order.id));
   return json({
-    order: shapeOrder(order, await getItems(db, order.id)),
-    messages: await getMessages(db, `order:${order.id}`),
+    order: await shapeOrder(env, order, await getItems(db, order.id)),
+    messages: await getMessages(env, db, `order:${order.id}`),
     refunds: refunds.map((r) => ({ amount: r.amount, reason: r.reason, status: r.status, at: r.created_at })),
   });
 });
@@ -724,11 +1006,11 @@ route('GET', '/v1/owner/orders/:id', 'owner', async ({ db, params }) => {
 route('POST', '/v1/owner/orders/:id/payment/sync', 'owner', async ({ db, env, params }) => {
   let order = await getOrder(db, params.id);
   if (paymentsOn(env)) order = await syncPayment(env, db, order);
-  return json({ order: shapeOrder(order, await getItems(db, order.id)) });
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id)) });
 });
 
 /** Refund after the charge: all that is left, or a part. Amount in fils. */
-route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, body }) => {
+route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, body, session }) => {
   const input = await body();
   const order = await getOrder(db, params.id);
   const reason = text(input.reason, 'reason', { max: 200 });
@@ -736,11 +1018,12 @@ route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, 
   const amount = input.amount == null ? left : integer(input.amount, 'amount', { min: 1, max: 10_000_000 });
   if (amount <= 0) throw new HttpError(409, 'nothing_left', 'There is nothing left to refund.');
   await refundPayment(env, db, order, amount, reason);
-  await addMessage(db, `order:${order.id}`, 'system', `The store refunded ${money(shopOf(env), amount)}. It reaches your card in 5 to 10 working days.`).run();
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  await (await addMessage(env, db, `order:${order.id}`, 'system', `The store refunded ${money(shopOf(env), amount)}. It reaches your card in 5 to 10 working days.`)).run();
+  await audit(db, session, 'refund', params.id);
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ db, params, body }) => {
+route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ env, db, params, body, session }) => {
   const order = await getOrder(db, params.id);
   const staffId = (await body()).staffId;
   if (!['new', 'packing', 'ready'].includes(order.status)) throw new HttpError(409, 'wrong_status', 'The rider cannot be changed once the order is on the way.');
@@ -755,13 +1038,15 @@ route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ db, params, body 
       db.prepare('DELETE FROM order_declines WHERE order_id = ? AND staff_id = ?').bind(order.id, staff.id),
     ]);
   }
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  await audit(db, session, 'rider_assigned', params.id);
+  return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, env, params, body }) => {
+route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, env, params, body, session }) => {
   const reason = text((await body()).reason, 'reason', { max: 200, required: false }) || 'Cancelled by the store';
   const order = await cancelOrder(env, db, (await getOrder(db, params.id)).id, reason);
-  return json({ order: shapeOrder(order, await getItems(db, order.id)) });
+  await audit(db, session, 'order_cancelled', params.id);
+  return json({ order: await shapeOrder(env, order, await getItems(db, order.id)) });
 });
 
 const shapeProduct = (p) => ({
@@ -773,7 +1058,7 @@ const shapeProduct = (p) => ({
 route('GET', '/v1/owner/categories', 'owner', async ({ db }) =>
   json({ categories: (await all(db.prepare('SELECT id, name, short_name, tint, sort FROM categories ORDER BY sort'))).map((c) => ({ id: c.id, name: c.name, shortName: c.short_name, tint: c.tint })) }));
 
-route('POST', '/v1/owner/categories', 'owner', async ({ db, body }) => {
+route('POST', '/v1/owner/categories', 'owner', async ({ db, body, session }) => {
   const input = await body();
   const name = text(input.name, 'name', { max: 60 });
   const id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || `cat-${randomToken(4).toLowerCase()}`;
@@ -787,6 +1072,7 @@ route('POST', '/v1/owner/categories', 'owner', async ({ db, body }) => {
     if (String(error?.message || error).includes('UNIQUE')) throw new HttpError(409, 'exists', 'A category with this name already exists.');
     throw error;
   }
+  await audit(db, session, 'category_added', '');
   return json({ category: { id, name } }, 201);
 });
 
@@ -809,7 +1095,7 @@ function productChanges(input) {
   return { sets, values };
 }
 
-route('POST', '/v1/owner/products', 'owner', async ({ db, body }) => {
+route('POST', '/v1/owner/products', 'owner', async ({ db, body, session }) => {
   const input = await body();
   const id = text(input.id, 'id', { max: 60 }).toLowerCase();
   if (!/^[a-z0-9-]+$/.test(id)) throw new HttpError(400, 'bad_id', '"id" may only contain letters, digits and hyphens.');
@@ -826,14 +1112,16 @@ route('POST', '/v1/owner/products', 'owner', async ({ db, body }) => {
     if (String(error?.message || error).includes('UNIQUE')) throw new HttpError(409, 'exists', 'A product with this id already exists.');
     throw error;
   }
+  await audit(db, session, 'product_added', '');
   return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first()) }, 201);
 });
 
-route('PATCH', '/v1/owner/products/:id', 'owner', async ({ db, params, body }) => {
+route('PATCH', '/v1/owner/products/:id', 'owner', async ({ db, params, body, session }) => {
   const { sets, values } = productChanges(await body());
   if (!sets.length) throw new HttpError(400, 'nothing_to_change', 'Nothing to change.');
   const result = await db.prepare(`UPDATE products SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...values, now(), params.id).run();
   if (!result.meta.changes) throw new HttpError(404, 'not_found', 'This product does not exist.');
+  await audit(db, session, 'product_changed', params.id);
   return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(params.id).first()) });
 });
 
@@ -854,7 +1142,7 @@ route('GET', '/v1/owner/staff', 'owner', async ({ db }) => {
 });
 
 /** Creates a team account. The password is shown once and has to be passed on by the owner. */
-route('POST', '/v1/owner/staff', 'owner', async ({ db, body }) => {
+route('POST', '/v1/owner/staff', 'owner', async ({ db, body, session }) => {
   const input = await body();
   const name = text(input.name, 'name', { max: 80 });
   const phone = text(input.phone, 'phone', { max: 30, required: false });
@@ -868,10 +1156,11 @@ route('POST', '/v1/owner/staff', 'owner', async ({ db, body }) => {
   const id = created.meta.last_row_id;
   // Staff ID as in the designs: initials and a running number, e.g. RK-1042.
   await db.prepare('UPDATE staff SET staff_code = ? WHERE id = ?').bind(`${initials}-${1000 + id}`, id).run();
+  await audit(db, session, 'staff_added', '');
   return json({ staff: staffProfile(await db.prepare('SELECT * FROM staff WHERE id = ?').bind(id).first()), oneTimePassword: password }, 201);
 });
 
-route('PATCH', '/v1/owner/staff/:id', 'owner', async ({ db, params, body }) => {
+route('PATCH', '/v1/owner/staff/:id', 'owner', async ({ db, params, body, session }) => {
   const input = await body();
   const sets = [];
   const values = [];
@@ -890,25 +1179,27 @@ route('PATCH', '/v1/owner/staff/:id', 'owner', async ({ db, params, body }) => {
       db.prepare('UPDATE staff SET online = 0 WHERE id = ?').bind(id),
     ]);
   }
+  await audit(db, session, 'staff_changed', params.id);
   return json({ staff: staffProfile(await db.prepare('SELECT * FROM staff WHERE id = ?').bind(id).first()) });
 });
 
-route('POST', '/v1/owner/staff/:id/reset-password', 'owner', async ({ db, params }) => {
+route('POST', '/v1/owner/staff/:id/reset-password', 'owner', async ({ db, params, session }) => {
   const id = Number(params.id);
   const password = readablePassword();
   const result = await db.prepare('UPDATE staff SET password_hash = ?, failed_logins = 0, locked_until = NULL WHERE id = ?').bind(await hashPassword(password), id).run();
   if (!result.meta.changes) throw new HttpError(404, 'not_found', 'This team member does not exist.');
   await db.prepare(`DELETE FROM sessions WHERE role = 'staff' AND subject_id = ?`).bind(id).run();
+  await audit(db, session, 'staff_password_reset', params.id);
   return json({ oneTimePassword: password });
 });
 
-route('GET', '/v1/owner/staff/:id/messages', 'owner', async ({ db, params }) =>
-  json({ messages: await getMessages(db, `staff:${Number(params.id)}`) }));
+route('GET', '/v1/owner/staff/:id/messages', 'owner', async ({ env, db, params }) =>
+  json({ messages: await getMessages(env, db, `staff:${Number(params.id)}`) }));
 
-route('POST', '/v1/owner/staff/:id/messages', 'owner', async ({ db, params, body }) => {
+route('POST', '/v1/owner/staff/:id/messages', 'owner', async ({ env, db, params, body }) => {
   const thread = `staff:${Number(params.id)}`;
-  await addMessage(db, thread, 'store', text((await body()).text, 'text', { max: 1000 })).run();
-  return json({ messages: await getMessages(db, thread) }, 201);
+  await (await addMessage(env, db, thread, 'store', text((await body()).text, 'text', { max: 1000 }))).run();
+  return json({ messages: await getMessages(env, db, thread) }, 201);
 });
 
 /** Figures for the dashboard. range: today, d7 or d30 (shop time). */
@@ -985,19 +1276,35 @@ route('POST', '/v1/stripe/webhook', null, async ({ db, env, request }) => {
 
 // ------------------------------------------------------------------ plumbing
 
+/**
+ * Cross-site access. The apps need none and the dashboard is served from the
+ * same address, so by default no other website may call this server.
+ * ALLOWED_ORIGINS can list exceptions (comma separated).
+ */
 function corsHeaders(request, env) {
-  const allowed = String(env.ALLOWED_ORIGINS || '*').split(',').map((entry) => entry.trim());
+  const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map((entry) => entry.trim()).filter(Boolean);
   const origin = request.headers.get('origin');
   const allow = allowed.includes('*') ? '*' : allowed.includes(origin) ? origin : null;
   if (!allow) return {};
   return {
     'access-control-allow-origin': allow,
-    'access-control-allow-methods': 'GET, POST, PATCH, OPTIONS',
+    'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE, OPTIONS',
     'access-control-allow-headers': 'authorization, content-type, x-tracking-token',
     'access-control-max-age': '86400',
     vary: 'origin',
   };
 }
+
+/** Sent with every answer of the server (the dashboard files get theirs from store-dashboard/web/_headers). */
+const SECURITY_HEADERS = {
+  'strict-transport-security': 'max-age=31536000; includeSubDomains',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'no-referrer',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+  'cross-origin-resource-policy': 'same-origin',
+  'cache-control': 'no-store',
+};
 
 async function handle(request, env) {
   const url = new URL(request.url);
@@ -1013,7 +1320,7 @@ async function handle(request, env) {
 
     const db = env.DB;
     const params = Object.fromEntries(entry.names.map((name, index) => [name, decodeURIComponent(match[index + 1])]));
-    const context = { request, env, db, url, params, body: () => readBody(request), session: null, staff: null };
+    const context = { request, env, db, url, params, body: () => readBody(request), session: null, staff: null, customer: null };
     if (entry.role) {
       const session = await sessionFrom(request, db);
       if (!session || session.role !== entry.role) throw new HttpError(401, 'login_required', 'Please log in again.');
@@ -1021,6 +1328,10 @@ async function handle(request, env) {
       if (entry.role === 'staff') {
         context.staff = await db.prepare('SELECT * FROM staff WHERE id = ? AND active = 1').bind(session.id).first();
         if (!context.staff) throw new HttpError(401, 'login_required', 'This account was deactivated.');
+      }
+      if (entry.role === 'customer') {
+        context.customer = await db.prepare('SELECT * FROM customers WHERE id = ?').bind(session.id).first();
+        if (!context.customer) throw new HttpError(401, 'login_required', 'Please sign in again.');
       }
     }
     return entry.handler(context);
@@ -1043,12 +1354,18 @@ export default {
       }
     }
     const headers = new Headers(response.headers);
-    for (const [name, value] of Object.entries(corsHeaders(request, env))) headers.set(name, value);
+    for (const [name, value] of Object.entries({ ...SECURITY_HEADERS, ...corsHeaders(request, env) })) {
+      if (!headers.has(name)) headers.set(name, value);
+    }
     return new Response(response.body, { status: response.status, headers });
   },
 
-  /** Every 10 minutes (see wrangler.jsonc): picks up missed payments and drops unpaid orders. */
+  /**
+   * Every 10 minutes (see wrangler.jsonc): picks up missed payments, drops
+   * unpaid orders and deletes personal data older than the shop's time limit.
+   */
   async scheduled(controller, env, ctx) {
+    ctx.waitUntil(removeOldPersonalData(env, env.DB).then((n) => n && console.log(`Privacy clean-up: ${n} orders`)));
     const hourAgo = new Date(Date.now() - 3_600_000).toISOString().slice(0, 16);
     ctx.waitUntil(env.DB.prepare('DELETE FROM geo_calls WHERE substr(key, instr(key, \'|\') + 1) < ?').bind(hourAgo).run());
     ctx.waitUntil(

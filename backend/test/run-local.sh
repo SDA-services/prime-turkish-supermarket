@@ -31,7 +31,12 @@ start_server() { # port state-dir log, then extra --var arguments
   shift 3
   rm -rf "$state"
   CI=true npx wrangler d1 migrations apply DB --local --persist-to "$state" >/dev/null
-  npx wrangler dev --port "$port" --persist-to "$state" --test-scheduled --var SETUP_KEY:local-setup-key "$@" >"$log" 2>&1 &
+  # Test keys only: data key, demo login, and the fake Apple/Google login keys of the mock server.
+  npx wrangler dev --port "$port" --persist-to "$state" --test-scheduled --var SETUP_KEY:local-setup-key \
+    --var DATA_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= --var DEMO_LOGIN:yes \
+    --var GOOGLE_JWKS_URL:http://127.0.0.1:12111/jwks/google --var APPLE_JWKS_URL:http://127.0.0.1:12111/jwks/apple \
+    --var GOOGLE_CLIENT_IDS:test-google-client --var APPLE_CLIENT_IDS:ae.baqala.baqala,test.services \
+    "$@" >"$log" 2>&1 &
   PIDS+=($!)
   wait_for "http://127.0.0.1:$port/v1/health" "$log"
 }

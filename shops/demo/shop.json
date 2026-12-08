@@ -5,7 +5,10 @@
   "shortName": "baqala",
   "orderPrefix": "BQ",
   "country": "AE",
-  "currency": { "code": "AED", "decimals": 2 },
+  "currency": {
+    "code": "AED",
+    "decimals": 2
+  },
   "utcOffsetHours": 4,
   "store": {
     "address": "Marina Walk, Dubai Marina, Dubai",
@@ -40,5 +43,25 @@
       "iosId": "ae.baqala.baqalaTeam"
     },
     "appleMerchantId": ""
+  },
+  "login": {
+    "$comment": "Customers sign in with Apple and/or Google. Fill in the ids from the Apple developer account and Google Cloud (see shops/README.md).",
+    "apple": true,
+    "appleServicesId": "",
+    "google": true,
+    "googleServerClientId": "",
+    "googleIosClientId": ""
+  },
+  "privacy": {
+    "$comment": "Personal data of finished orders is deleted from the dashboard after this many weeks.",
+    "retentionWeeks": 8
+  },
+  "ui": {
+    "$comment": "Texts and pictures of the apps. Pictures go into shops/<id>/assets (logo.png, hero.png, icon.png for the app icon).",
+    "texts": {
+      "welcomeTitle": "Market fresh.\nAt your door.",
+      "welcomeText": "Groceries from baqala Marina, now or in a time slot you choose.",
+      "tagline": "Fresh groceries, delivered fast"
+    }
   }
 }

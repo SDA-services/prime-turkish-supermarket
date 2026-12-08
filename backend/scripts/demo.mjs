@@ -33,6 +33,13 @@ const applied = spawnSync(process.execPath, [join(ROOT, 'tools/shop.mjs'), 'appl
 if (applied.status !== 0) process.exit(1);
 const shop = JSON.parse(readFileSync(join(ROOT, 'shops', shopId, 'shop.json'), 'utf8'));
 
+// Personal data is stored encrypted. The demo keeps its own data key in
+// backend/.dev.vars (made once), so the demo data stays readable between starts.
+{
+  const file = join(BACKEND, '.dev.vars');
+  const current = readFileSync(file, 'utf8');
+  if (!/^DATA_KEY=/m.test(current)) writeFileSync(file, `${current.trimEnd()}\nDATA_KEY=${randomBytes(32).toString('base64')}\n`);
+}
 const vars = Object.fromEntries(
   readFileSync(join(BACKEND, '.dev.vars'), 'utf8').split('\n').filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).replace(/^'|'$/g, '')]),
 );
@@ -51,7 +58,12 @@ if (npx(['wrangler', 'd1', 'migrations', 'apply', 'DB', '--local', '--persist-to
 // 3. Server and dashboard.
 const setupKey = randomBytes(12).toString('hex');
 const server = npx(
-  ['wrangler', 'dev', '--ip', '0.0.0.0', '--port', String(PORT), '--persist-to', state, '--var', `SETUP_KEY:${setupKey}`, ...(payments ? ['--var', 'PAYMENTS:stripe'] : [])],
+  [
+    'wrangler', 'dev', '--ip', '0.0.0.0', '--port', String(PORT), '--persist-to', state, '--var', `SETUP_KEY:${setupKey}`,
+    // Demo login in the customer app, for phones without Apple or Google login set up.
+    '--var', 'DEMO_LOGIN:yes',
+    ...(payments ? ['--var', 'PAYMENTS:stripe'] : []),
+  ],
   { wait: false, stdio: ['ignore', 'pipe', 'inherit'] },
 );
 server.stdout.on('data', () => {});
@@ -104,11 +116,12 @@ if (firstRun || !existsSync(loginsFile)) {
         ['Lina K.', '+971500000203', 'Villa 12', 0.012, -0.007, [['cheese', 1], ['baguette', 2], ['juice', 1]]],
       ];
       for (const [name, phone, line, dLat, dLng, items] of samples) {
+        const shopper = (await call('POST', '/v1/auth/demo', { name })).data.token;
         await call('POST', '/v1/orders', {
           customer: { name, phone },
           address: { line, area: 'near the store', lat: lat + dLat, lng: lng + dLng },
           items: items.map(([productId, quantity]) => ({ productId, quantity })),
-        });
+        }, shopper);
       }
     }
     writeFileSync(

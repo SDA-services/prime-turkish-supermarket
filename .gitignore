@@ -18,3 +18,10 @@ shop.properties
 Shop.xcconfig
 .dev.vars
 demo-logins.txt
+# Pictures of the shop being built (copied from shops/<id>/assets by tools/shop.mjs)
+customer-app/flutter/assets/shop/*
+driver-app/flutter/assets/shop/*
+store-dashboard/web/shop/*
+!**/assets/shop/.gitkeep
+!store-dashboard/web/shop/.gitkeep
+flutter_launcher_icons.yaml
