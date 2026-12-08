@@ -4,13 +4,27 @@ Lebensmittel-Lieferung als **White-Label-Produkt**: ein Code, pro Kunde (Laden) 
 
 | Teil | Für wen | Ordner | Stand |
 |---|---|---|---|
-| 1. Kunden-App | Kunden, iPhone und Android | `customer-app/` | Flutter. Produkte vom Server, Adresse mit Google-Karte und Suche, Bezahlen über Stripe, Live-Verfolgung mit Fahrerposition, Chat mit dem Fahrer. |
+| 1. Kunden-App | Kunden, iPhone und Android | `customer-app/` | Flutter. Login mit Apple oder Google, Produkte vom Server, Adresse mit Google-Karte und Suche, Bezahlen über Stripe, Live-Verfolgung mit Fahrerposition, Chat mit dem Fahrer, Konto selbst löschen. |
 | 2. Team-App | Fahrer und Packer | `driver-app/` | Flutter. Login, Bestellungen annehmen, packen (ersetzen/entfernen), liefern, Standort teilen, Navigation in Google Maps, Chat, Anruf. |
-| 3. Laden-Dashboard | Ladenbesitzer, PC | `store-dashboard/web/` | Web-App. Bestellungen live mit Ton, Fahrer zuweisen, stornieren, erstatten, Produkte und Bestand, Team-Konten, Kennzahlen, Live-Karte, Einstellungen. |
-| 4. Server | alle drei Teile | `backend/` | Läuft lokal und auf Cloudflare; 55 + 39 automatische Prüfungen. Liefert auch das Dashboard aus. |
+| 3. Laden-Dashboard | Ladenbesitzer, PC | `store-dashboard/web/` | Web-App. Bestellungen live mit Ton, Fahrer zuweisen, stornieren, erstatten, Produkte und Bestand, Team-Konten, Kennzahlen, Live-Karte, Zwei-Faktor-Login, Aktivitätsprotokoll, Datenschutz. |
+| 4. Server | alle drei Teile | `backend/` | Cloudflare Workers + D1; 85 + 39 automatische Prüfungen. Liefert auch das Dashboard aus. |
 | Shops | SDA | `shops/` | Eine `shop.json` pro Kunde: Name, Farben, Währung, Liefergebiet, App-IDs. Anleitung: `shops/README.md`. |
 
 Ohne Server zeigen die Apps **Beispieldaten**. Mit Server (fest eingebaut über `API_URL` oder in der App eingestellt) läuft alles echt.
+
+## Sicherheit und Datenschutz
+
+- Kunden melden sich nur mit **Apple oder Google** an; der Server prüft die Anmeldung selbst.
+- Name, Telefon, Adresse, Kartenposition, Notizen und Chats sind **verschlüsselt** gespeichert (AES-256). Der Schlüssel liegt nur in Cloudflare.
+- Nach `privacy.retentionWeeks` Wochen (Standard 8) löscht der Server diese Daten aus abgeschlossenen Bestellungen. Das Kundenkonto bleibt, der Kunde kann sich weiter anmelden.
+- Der Kunde kann sein **Konto in der App löschen**: Konto, Logins und alle Personendaten seiner Bestellungen werden entfernt, der Apple-Login wird widerrufen.
+- Ladenbesitzer: Zwei-Faktor-Login, Aktivitätsprotokoll. Begrenzte Anmeldeversuche, Sicherheits-Header, kein Zugriff fremder Websites.
+
+Das ersetzt keine Rechtsberatung: Datenschutzerklärung, Aufbewahrungsfristen für die Buchhaltung und Löschfrist mit dem Laden und einem Anwalt in den VAE abstimmen.
+
+## Neuer Kunde
+
+Schritt für Schritt in `NEUER-KUNDE.md`: eigenes Repository, eigenes Cloudflare, eigene Stripe-, Google- und Apple-Konten.
 
 ## Vorführen auf dem eigenen PC
 
@@ -76,13 +90,11 @@ python3 build.py
 
 ## Was noch fehlt
 
-- Google-Maps-Schlüssel (App, Browser, Server), siehe `shops/README.md`. Ohne sie: gezeichnete Karte in den Apps, OpenStreetMap im Dashboard, Adresse wird eingetippt
-- Server veröffentlichen (Cloudflare Workers Paid oder AWS in der Region VAE, noch offen)
-- Anrufe ohne sichtbare Telefonnummer (Telefonie-Anbieter) und Push-Nachrichten; bisher normale Anrufe und Abfrage alle paar Sekunden
-- Produktfotos hochladen (bisher Foto-Adresse im Dashboard eintragen)
-- Kundenkonten in der Kunden-App (Login per Apple/Google/TikTok ist nur Oberfläche)
-- Entwicklerkonten bei Apple und Google auf den Namen des jeweiligen Ladens (D-U-N-S-Nummer); erst damit iPhone-Testversion und Store-Veröffentlichung
-- Logo, App-Icon und eigenes Design pro Kunde
+- Konten pro Kunde: Cloudflare (Workers Paid), Google Cloud (Maps, Google-Login), Apple Developer (Sign in with Apple, iPhone-Version), Stripe. Ohne Apple-/Google-IDs gibt es in der App nur den Demo-Login.
+- iPhone: Build bei GitHub braucht einen Mac-Runner, Veröffentlichung Signatur und TestFlight.
+- Anrufe ohne sichtbare Telefonnummer (Telefonie-Anbieter) und Push-Nachrichten; bisher normale Anrufe und Abfrage alle paar Sekunden.
+- Produktfotos hochladen (bisher Foto-Adresse im Dashboard eintragen).
+- Datenschutzerklärung und Nutzungsbedingungen des Ladens in der App verlinken.
 
 ## Lizenzen
 
