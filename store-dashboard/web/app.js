@@ -29,16 +29,19 @@
     category_added: 'Category added', product_added: 'Product added', product_changed: 'Product changed', staff_added: 'Team member added',
     staff_changed: 'Team member changed', staff_password_reset: 'Password reset', two_step_on: 'Two-step login on', two_step_off: 'Two-step login off',
     privacy_cleanup: 'Old personal data deleted', privacy_run: 'Personal data deleted by hand', account_deleted: 'Customer deleted account',
+    product_picture: 'Product picture uploaded', product_picture_removed: 'Product picture removed', products_imported: 'Products imported from Excel',
+    invoices_exported: 'Invoices downloaded',
   };
   const PAGES = [
     ['overview', 'shop', 'Overview'], ['orders', 'box', 'Orders'], ['map', 'map', 'Live map'], ['products', 'basket', 'Products'],
-    ['team', 'user', 'Team'], ['kpis', 'chart', 'Figures'], ['settings', 'settings', 'Settings'],
+    ['team', 'user', 'Team'], ['kpis', 'chart', 'Figures'], ['invoices', 'receipt', 'Invoices'], ['settings', 'settings', 'Settings'],
   ];
 
   const S = {
     config: null, token: store.get('owner-token'), owner: JSON.parse(store.get('owner') || 'null'),
     page: (location.hash || '#overview').slice(1), orders: [], doneOrders: [], staff: [], products: [], categories: [], kpis: null,
     range: 'today', ofilter: 'open', oq: '', pq: '', pcat: 'all', seen: null, maps: [], timer: null, drawerMap: null,
+    invoices: [], invFrom: '', invTo: '', invoiceById: new Map(), importPlan: null,
   };
   if (!PAGES.some(([id]) => id === S.page)) S.page = 'overview';
 
@@ -69,6 +72,17 @@
   const toMinor = (text) => Math.round(Number(String(text).replace(',', '.')) * 10 ** decimals());
   const toMajor = (amount) => ((amount || 0) / 10 ** decimals()).toFixed(decimals());
   const shopTime = (iso) => new Date(Date.parse(iso) + (S.config?.utcOffsetHours ?? 4) * 3_600_000);
+  /** Pictures uploaded to the shop's server have addresses starting with /v1/images/. */
+  const imgSrc = (url) => (!url ? '' : url.startsWith('/') ? API + url : url);
+  const qty = (n) => String(Math.round(Number(n) * 1000) / 1000);
+  function download(blob, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
+  }
   function clock(iso) {
     if (!iso) return '';
     const d = shopTime(iso);
@@ -248,6 +262,12 @@
     S.maps = [];
   }
 
+  async function loadInvoices() {
+    if (!S.invFrom) [S.invFrom, S.invTo] = monthRange();
+    S.invoices = (await api('GET', `/v1/owner/invoices?from=${S.invFrom}&to=${S.invTo}`)).invoices;
+    S.invoices.forEach((i) => S.invoiceById.set(i.id, i));
+  }
+
   async function loadPage() {
     destroyMaps();
     const view = $('#view');
@@ -256,6 +276,7 @@
       if (S.page === 'products' || S.page === 'overview') await loadProducts();
       if (S.page === 'orders' && S.ofilter !== 'open') await loadDone();
       if (S.page === 'kpis' || S.page === 'overview') S.kpis = await api('GET', `/v1/owner/kpis?range=${S.page === 'overview' ? 'today' : S.range}`);
+      if (S.page === 'invoices') await loadInvoices();
       if (S.page === 'settings') {
         [S.security, S.privacy, S.audit] = await Promise.all([api('GET', '/v1/owner/security'), api('GET', '/v1/owner/privacy'), api('GET', '/v1/owner/audit')]);
       }
@@ -376,18 +397,43 @@
   };
   const productTable = () => {
     const list = filteredProducts();
-    return list.length ? `<table class="tbl"><thead><tr><th>Product</th><th>Category</th><th>Unit</th><th class="num">Price</th><th class="num">Stock</th><th>Level</th><th>Visible</th><th></th></tr></thead><tbody>${list.map((p) => `<tr><td><b>${esc(p.name)}</b><br><span class="sec" style="font-size:12px">${esc(p.id)}</span></td><td>${esc(catName(p.categoryId))}</td><td>${esc(p.unit)}</td><td class="num">${money(p.price)}${p.oldPrice ? `<br><s class="sec" style="font-size:12px">${money(p.oldPrice)}</s>` : ''}</td>
+    return list.length ? `<table class="tbl"><thead><tr><th></th><th>Product</th><th>Category</th><th>Unit</th><th class="num">Price</th><th class="num">Stock</th><th>Level</th><th>Visible</th><th></th></tr></thead><tbody>${list.map((p) => `<tr><td style="width:44px">${p.imageUrl ? `<img class="thumb" src="${esc(imgSrc(p.imageUrl))}" alt="" loading="lazy">` : `<span class="thumb none">${ic('image', 18)}</span>`}</td><td><b>${esc(p.name)}</b><br><span class="sec" style="font-size:12px">${esc(p.id)}</span></td><td>${esc(catName(p.categoryId))}</td><td>${esc(p.unit)}</td><td class="num">${money(p.price)}${p.oldPrice ? `<br><s class="sec" style="font-size:12px">${money(p.oldPrice)}</s>` : ''}</td>
       <td class="num"><input class="cell-in" type="number" min="0" step="1" value="${p.stock}" aria-label="Stock of ${esc(p.name)}" data-stock="${esc(p.id)}"></td><td>${levelChip(p)}</td><td>${sw('visible', p.visible, `Show ${p.name} to customers`, p.id)}</td><td><button class="btn ghost sm" data-a="product" data-v="${esc(p.id)}">Edit</button></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No products found.</div>';
   };
   PAGE.products = () => `<div class="row" style="flex-wrap:wrap;margin-bottom:14px">
       <select class="fi" aria-label="Category" data-input="pcat"><option value="all">All categories</option><option value="attention" ${S.pcat === 'attention' ? 'selected' : ''}>Low or out of stock</option>${S.categories.map((c) => `<option value="${esc(c.id)}" ${S.pcat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <input class="fi" style="width:240px" type="search" placeholder="Search products" aria-label="Search products" data-input="pq" value="${esc(S.pq)}">
-      <span style="flex:1"></span><button class="btn ghost" data-a="category">${ic('plus', 18)} Category</button><button class="btn" data-a="product" data-v="">${ic('plus', 18)} Product</button>
+      <span style="flex:1"></span><button class="btn ghost" data-a="exportProducts">${ic('download', 18)} Excel</button><button class="btn ghost" data-a="importProducts">${ic('upload', 18)} Import from Excel</button>
+      <button class="btn ghost" data-a="category">${ic('plus', 18)} Category</button><button class="btn" data-a="product" data-v="">${ic('plus', 18)} Product</button>
     </div><div class="card tw" id="product-table">${productTable()}</div>`;
 
   // ---- team
   const teamTable = () => (S.staff.length ? `<table class="tbl"><thead><tr><th>Name</th><th>Staff ID</th><th>Role</th><th>Phone</th><th>Status</th><th class="num">Open orders</th><th>Last position</th></tr></thead><tbody>${S.staff.map((s) => `<tr data-a="staff" data-v="${s.id}" tabindex="0"><td><div class="row" style="gap:10px"><span class="av">${esc(initials(s.name))}</span><b>${esc(s.name)}</b></div></td><td>${esc(s.staffId)}</td><td>${ROLES[s.role] || esc(s.role)}</td><td>${esc(s.phone || '–')}</td><td>${staffChip(s)}</td><td class="num">${s.activeOrders || 0}</td><td>${s.location ? ago(s.location.at) : '–'}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No team accounts yet. Add your first rider.</div>');
   PAGE.team = () => `<div class="row" style="margin-bottom:14px"><p class="sec" style="flex:1">Riders and packers log in to the team app with their Staff ID and the password shown once when you create the account.</p><button class="btn" data-a="newStaff">${ic('plus', 18)} Team member</button></div><div class="card tw" id="team-table">${teamTable()}</div>`;
+
+  // ---- invoices
+  function monthRange() {
+    const today = shopTime(new Date().toISOString()).toISOString().slice(0, 10);
+    return [`${today.slice(0, 8)}01`, today];
+  }
+  const invTable = () => (S.invoices.length ? `<table class="tbl"><thead><tr><th>Number</th><th>Type</th><th>Date</th><th>Order</th><th class="num">Net</th><th class="num">VAT</th><th class="num">Total</th></tr></thead><tbody>${S.invoices.map((i) => {
+    const sign = i.kind === 'credit' ? -1 : 1;
+    return `<tr data-a="invoice" data-v="${i.id}" tabindex="0"><td><b>${esc(i.number)}</b></td><td>${i.kind === 'credit' ? `<span class="st low">${esc(i.title)}</span>` : esc(i.title)}</td><td>${when(i.issuedAt)}</td><td>${esc(i.orderCode || '')}</td><td class="num">${money(sign * i.net)}</td><td class="num">${money(sign * i.vat)}</td><td class="num"><b>${money(sign * i.total)}</b></td></tr>`;
+  }).join('')}</tbody></table>` : '<div class="empty">No invoices in this period. An invoice is made when an order is delivered.</div>');
+  PAGE.invoices = () => {
+    const sum = (key) => S.invoices.reduce((n, i) => n + (i.kind === 'credit' ? -1 : 1) * i[key], 0);
+    return `<form data-form="invRange" class="row" style="flex-wrap:wrap;margin-bottom:14px">
+      <label class="fl" style="margin:0" for="inv-from">From</label><input class="fi" id="inv-from" name="from" type="date" value="${esc(S.invFrom)}" required>
+      <label class="fl" style="margin:0" for="inv-to">To</label><input class="fi" id="inv-to" name="to" type="date" value="${esc(S.invTo)}" required>
+      <button class="btn ghost" type="submit">Show</button><span style="flex:1"></span>
+      <button class="btn" type="button" data-a="exportInvoices">${ic('download', 18)} Download for the accountant (CSV)</button></form>
+      ${S.config.invoice?.vatRegistered ? '' : `<div class="note" style="margin-bottom:12px">${ic('alert', 18)}<span>No VAT number (TRN) is set for this shop, so customers get receipts without VAT. Add the TRN in the shop settings file (invoice.trn).</span></div>`}
+      <div class="g" style="grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:14px">
+        <div class="card pad"><div class="sec">Sales without VAT</div><div class="d" style="font-size:24px">${money(sum('net'))}</div></div>
+        <div class="card pad"><div class="sec">VAT</div><div class="d" style="font-size:24px">${money(sum('vat'))}</div></div>
+        <div class="card pad"><div class="sec">Total (${S.invoices.length} ${S.invoices.length === 1 ? 'document' : 'documents'})</div><div class="d" style="font-size:24px">${money(sum('total'))}</div></div></div>
+      <div class="card tw">${invTable()}</div>`;
+  };
 
   // ---- figures
   function columns(values, labels, fmt) {
@@ -477,8 +523,11 @@
     const charged = (o.payment.charged || 0) - (o.payment.refunded || 0);
     const item = (i) => {
       const r = i.replacement;
-      const state = i.state === 'removed' ? '<span class="st bad">Not available</span>' : i.state === 'replaced' ? `<span class="st low">Replaced by ${esc(r.name)}</span>` : i.state === 'packed' ? '<span class="st good">Packed</span>' : '';
-      return `<tr><td>${i.quantity} × ${esc(i.name)} <span class="sec">${esc(i.unit)}</span><br>${state}</td><td class="num">${money(i.price * i.quantity)}</td></tr>`;
+      const short = i.packedQuantity != null && i.state === 'packed';
+      const state = i.state === 'removed' ? '<span class="st bad">Not available</span>' : i.state === 'replaced' ? `<span class="st low">Replaced by ${esc(r.name)}</span>`
+        : short ? `<span class="st low">Packed ${qty(i.packedQuantity)} of ${i.quantity}</span>` : i.state === 'packed' ? '<span class="st good">Packed</span>' : '';
+      const billed = i.state === 'removed' ? 0 : i.state === 'replaced' ? Math.min(i.price, r.price) * i.quantity : Math.round(i.price * (short ? i.packedQuantity : i.quantity));
+      return `<tr><td>${short ? qty(i.packedQuantity) : i.quantity} × ${esc(i.name)} <span class="sec">${esc(i.unit)}</span><br>${state}</td><td class="num">${i.state === 'removed' ? `<s class="sec">${money(i.price * i.quantity)}</s>` : money(billed)}</td></tr>`;
     };
     openDrawer(`${head(`#${esc(o.code)}`, `${chip(o.status)} ${payChip(o)}`)}
       ${o.privacyRemoved ? `<div class="note" style="margin-bottom:12px">${ic('lock', 18)}<span>Personal data of this order was deleted (privacy time limit or the customer deleted the account).</span></div>` : ''}
@@ -497,6 +546,7 @@
         ${data.refunds?.length ? `<ul style="margin:8px 0 0;padding-left:18px;font-size:14px">${data.refunds.map((r) => `<li>${money(r.amount)} · ${esc(r.reason)} · ${when(r.at)}</li>`).join('')}</ul>` : ''}
         ${charged > 0 ? `<form data-form="refund" data-v="${o.id}" class="row" style="margin-top:12px;flex-wrap:wrap"><input class="fi" style="width:110px" name="amount" inputmode="decimal" aria-label="Amount to refund" value="${toMajor(charged)}"><input class="fi" style="flex:1;min-width:140px" name="reason" placeholder="Reason" aria-label="Reason" required><button class="btn" type="submit">Refund</button></form>` : ''}
         ${S.config.payments === 'stripe' && o.paymentStatus !== 'test' ? `<button class="btn ghost sm" style="margin-top:10px" data-a="paySync" data-v="${o.id}">${ic('refresh', 16)} Ask Stripe again</button>` : ''}</div>
+      ${(data.invoices || []).length ? `<div class="card pad" style="margin-bottom:12px"><h3 class="h2" style="margin-bottom:6px">Invoice</h3>${data.invoices.map((i) => { S.invoiceById.set(i.id, i); return `<div class="row" style="padding:6px 0"><span style="flex:1"><b>${esc(i.number)}</b> · ${esc(i.title)}</span><span>${money(i.total)}</span><button class="btn ghost sm" data-a="invoice" data-v="${i.id}">Show</button></div>`; }).join('')}</div>` : ''}
       ${data.messages?.length ? `<div class="card pad" style="margin-bottom:12px"><h3 class="h2" style="margin-bottom:6px">Chat with the customer</h3><div class="msgs">${data.messages.map((m) => `<div class="msg ${m.from === 'staff' ? 'me' : ''}">${esc(m.text)}<small>${m.from === 'customer' ? 'Customer' : m.from === 'staff' ? 'Rider' : m.from === 'system' ? 'System' : 'Store'} · ${clock(m.at)}</small></div>`).join('')}</div></div>` : ''}
       ${canCancel ? `<form data-form="cancel" data-v="${o.id}" class="card pad"><h3 class="h2">Cancel this order</h3><p class="sec" style="font-size:14px;margin:4px 0 8px">The goods go back into stock. A card reservation is released, a charged amount refunded.</p><input class="fi wide" name="reason" placeholder="Reason for the customer" aria-label="Reason"><button class="btn bad" style="margin-top:10px" type="submit">Cancel order</button></form>` : ''}`);
     if (o.location) {
@@ -539,6 +589,49 @@
   }
 
   // ---- product form
+  function pictureBox(p, isNew) {
+    const preview = p.imageUrl ? `<img src="${esc(imgSrc(p.imageUrl))}" alt="">` : ic('image', 30, 1.6);
+    if (isNew) return `<div class="pic-row"><div class="pic">${preview}</div><p class="sec" style="font-size:13px">Add the product first, then upload its picture here.</p></div>`;
+    if (!S.config.features?.images) return `<div class="pic-row"><div class="pic">${preview}</div><p class="sec" style="font-size:13px">Uploading pictures needs the picture store (Cloudflare R2) of this shop. Until then use a picture address below.</p></div>`;
+    return `<div class="pic-row"><div class="pic">${preview}</div><div><div class="row" style="gap:8px;flex-wrap:wrap"><label class="btn ghost sm" for="p-file" tabindex="0">${ic('upload', 16)} ${p.imageUrl ? 'Change picture' : 'Upload picture'}</label>
+      <input id="p-file" type="file" accept="image/jpeg,image/png,image/webp,image/heic" data-file="picture" data-v="${esc(p.id)}" class="vh">
+      ${p.imageUrl ? `<button class="btn ghost sm" type="button" data-a="removePicture" data-v="${esc(p.id)}">Remove</button>` : ''}</div>
+      <p class="sec" style="font-size:13px;margin-top:6px">A photo from your phone or PC. It is made smaller automatically.</p></div></div>`;
+  }
+
+  /** Makes a photo at most 1000 px wide or high and stores it as WebP (JPEG where the browser cannot make WebP). */
+  async function shrink(file) {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise((done) => canvas.toBlob(done, 'image/webp', 0.85));
+    if (blob?.type === 'image/webp') return blob;
+    return new Promise((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+  }
+
+  async function uploadPicture(id, file) {
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) { toast('This file is too large.'); return; }
+    let blob;
+    try { blob = await shrink(file); } catch { toast('This file is not a picture the browser can open.'); return; }
+    toast('Uploading …');
+    try {
+      const response = await fetch(`${API}/v1/owner/products/${encodeURIComponent(id)}/image`, { method: 'POST', headers: { authorization: `Bearer ${S.token}`, 'content-type': blob.type }, body: blob });
+      const data = await response.json().catch(() => null);
+      if (!response.ok) throw new ApiError(response.status, data?.error?.code, data?.error?.message || 'The picture could not be saved.');
+      Object.assign(S.products.find((x) => x.id === id), data.product);
+      toast('Picture saved.');
+      openProduct(id);
+      if (S.page === 'products') $('#product-table').innerHTML = productTable();
+    } catch (error) { fail(error); }
+  }
+
   function openProduct(id) {
     const p = S.products.find((x) => x.id === id) || { id: '', name: '', unit: '', price: 0, oldPrice: null, stock: 0, reorderLevel: 5, visible: true, imageUrl: '', categoryId: S.categories[0]?.id };
     const isNew = !id;
@@ -551,7 +644,9 @@
       <div><label class="fl" for="p-old">Old price, if on offer</label><input class="fi wide" id="p-old" name="oldPrice" inputmode="decimal" value="${p.oldPrice ? toMajor(p.oldPrice) : ''}"></div>
       <div><label class="fl" for="p-stock">Stock</label><input class="fi wide" id="p-stock" name="stock" type="number" min="0" value="${p.stock}"></div>
       <div><label class="fl" for="p-re">Warn below</label><input class="fi wide" id="p-re" name="reorderLevel" type="number" min="0" value="${p.reorderLevel}"></div></div>
-      <label class="fl" for="p-img">Photo address (https://…)</label><input class="fi wide" id="p-img" name="imageUrl" type="url" value="${esc(p.imageUrl || '')}">
+      <label class="fl">Picture</label>${pictureBox(p, isNew)}
+      <details style="margin-top:8px"><summary class="sec" style="font-size:13px;cursor:pointer">Or use a picture address from the internet</summary>
+        <input class="fi wide" style="margin-top:6px" id="p-img" name="imageUrl" type="url" aria-label="Picture address" placeholder="https://…" value="${esc(p.imageUrl && !p.imageUrl.startsWith('/') ? p.imageUrl : '')}" data-keep="${esc(p.imageUrl || '')}"></details>
       <div class="row" style="margin-top:14px"><span style="flex:1">Visible to customers</span><input type="checkbox" name="visible" ${p.visible ? 'checked' : ''} aria-label="Visible to customers" style="width:20px;height:20px"></div>
       <button class="btn" style="margin-top:18px" type="submit">${isNew ? 'Add product' : 'Save'}</button></form>`);
   }
@@ -560,6 +655,137 @@
     openDrawer(`${head('New category')}<form data-form="category" class="card pad"><label class="fl" for="c-name">Name</label><input class="fi wide" id="c-name" name="name" maxlength="60" required autofocus>
       <label class="fl" for="c-tint">Colour of the tile in the app</label><input id="c-tint" name="tint" type="color" value="#E8EBE0" style="width:64px;height:40px;border:0;background:none">
       <button class="btn" style="margin-top:18px" type="submit">Add category</button></form>`);
+  }
+
+  // ---- products from Excel
+  const HEADERS = {
+    id: ['id', 'sku', 'code', 'barcode', 'article', 'item code'],
+    name: ['name', 'product', 'product name', 'description'],
+    category: ['category', 'group', 'department'],
+    unit: ['unit', 'size', 'pack'],
+    price: ['price', 'sale price', 'selling price'],
+    oldPrice: ['old price', 'oldprice', 'was', 'regular price'],
+    stock: ['stock', 'qty', 'quantity', 'on hand'],
+    visible: ['visible', 'active', 'show'],
+    imageUrl: ['image', 'image url', 'imageurl', 'picture', 'photo'],
+  };
+  const yes = (v) => (typeof v === 'boolean' ? v : /^(yes|y|true|1|x|ja)$/i.test(String(v).trim()) ? true : /^(no|n|false|0|nein)$/i.test(String(v).trim()) ? false : undefined);
+
+  /** Turns the sheet into product rows; mistakes the server cannot see (a price that is not a number) are noted here. */
+  function planImport(rows) {
+    const head = (rows[0] || []).map((h) => String(h).toLowerCase().replace(/\(.*?\)/g, '').replace(/\s+/g, ' ').trim());
+    const col = Object.fromEntries(Object.entries(HEADERS).map(([key, names]) => [key, head.findIndex((h) => names.includes(h))]));
+    if (col.name < 0 && col.id < 0) throw new Error('The first row must name the columns, at least "Name" or "ID".');
+    const items = [];
+    const errors = [];
+    rows.slice(1).forEach((cells, i) => {
+      const line = i + 2;
+      const get = (key) => (col[key] >= 0 ? cells[col[key]] : undefined);
+      if (!cells || cells.every((c) => String(c ?? '').trim() === '')) return;
+      const row = { line };
+      for (const key of ['id', 'name', 'category', 'unit', 'imageUrl']) {
+        const v = get(key);
+        if (v != null && String(v).trim() !== '') row[key] = String(v).trim();
+      }
+      for (const key of ['price', 'oldPrice']) {
+        const v = get(key);
+        if (v == null || String(v).trim() === '') continue;
+        // "12.50", "12,50", "AED 12.50" are fine; "abc" is not.
+        const cleaned = String(v).replace(/aed|dhs?/gi, '').replace(/\s+/g, '').replace(',', '.');
+        const n = typeof v === 'number' ? v : /^\d+(\.\d+)?$/.test(cleaned) ? Number(cleaned) : NaN;
+        if (!Number.isFinite(n) || n < 0) errors.push({ line, message: `"${key === 'price' ? 'Price' : 'Old price'}" is not a number.` });
+        else row[key] = toMinor(n);
+      }
+      const stock = get('stock');
+      if (stock != null && String(stock).trim() !== '') {
+        const n = Number(String(stock).replace(',', '.'));
+        if (!Number.isInteger(n) || n < 0) errors.push({ line, message: '"Stock" must be a whole number.' });
+        else row.stock = n;
+      }
+      const visible = get('visible');
+      if (visible != null && String(visible).trim() !== '') row.visible = yes(visible);
+      items.push(row);
+    });
+    return { items, errors };
+  }
+
+  async function sendImport(items, dryRun) {
+    const total = { created: 0, updated: 0, newCategories: [], errors: [] };
+    for (let i = 0; i < items.length; i += 1000) {
+      const r = await api('POST', '/v1/owner/products/import', { rows: items.slice(i, i + 1000), dryRun });
+      total.created += r.created;
+      total.updated += r.updated;
+      total.newCategories.push(...r.newCategories);
+      total.errors.push(...r.errors);
+    }
+    return total;
+  }
+
+  function openImport(message = '') {
+    const plan = S.importPlan;
+    const summary = plan ? `<div class="card pad" style="margin-top:12px"><h3 class="h2" style="margin-bottom:6px">${esc(plan.file)}</h3>
+      ${plan.errors.length ? `<div class="note bad" style="margin-bottom:10px">${ic('alert', 18)}<span>${plan.errors.length} ${plan.errors.length === 1 ? 'line needs' : 'lines need'} a fix. Nothing was saved. Correct the file and choose it again.</span></div>
+        <ul class="errs">${plan.errors.slice(0, 60).map((e) => `<li><b>Line ${e.line}</b>: ${esc(e.message)}</li>`).join('')}${plan.errors.length > 60 ? `<li>… and ${plan.errors.length - 60} more</li>` : ''}</ul>`
+      : `<dl class="dlist"><dt>New products</dt><dd>${plan.created}</dd><dt>Changed products</dt><dd>${plan.updated}</dd>${plan.newCategories.length ? `<dt>New categories</dt><dd>${esc(plan.newCategories.join(', '))}</dd>` : ''}</dl>
+        <button class="btn" style="margin-top:14px" data-a="runImport">${ic('check', 18)} Import ${plan.created + plan.updated} products</button>`}</div>` : '';
+    openDrawer(`${head('Import products from Excel')}<div class="card pad">
+      <p style="font-size:14px">The first row names the columns. Columns the shop knows:</p>
+      <p class="sec" style="font-size:13px;margin-top:6px"><b>ID</b> (article number or barcode) · <b>Name</b> · <b>Category</b> · <b>Unit</b> (1 kg, 6 pieces) · <b>Price</b> · <b>Old price</b> · <b>Stock</b> · <b>Visible</b> (yes/no) · <b>Image</b> (https address)</p>
+      <p class="sec" style="font-size:13px;margin-top:6px">A new product needs name, category, unit and price. For a product that exists already (same ID), only the filled-in cells change, so a file with just ID and Stock updates the stock. New categories are created.</p>
+      <div class="row" style="margin-top:14px;flex-wrap:wrap"><label class="btn" for="imp-file" tabindex="0">${ic('upload', 18)} Choose Excel or CSV file</label>
+        <input id="imp-file" type="file" accept=".xlsx,.csv,.txt" data-file="import" class="vh">
+        <button class="btn ghost" data-a="exportProducts">${ic('download', 18)} Current products as Excel</button></div>
+      ${message ? `<p style="margin-top:10px;font-size:14px">${esc(message)}</p>` : ''}</div>${summary}`);
+  }
+
+  async function readImport(file) {
+    if (!file) return;
+    try {
+      const rows = await window.Sheet.read(file);
+      const { items, errors } = planImport(rows);
+      if (!items.length) { S.importPlan = null; openImport('The file has no product rows.'); return; }
+      openImport('Checking …');
+      const check = await sendImport(items, true);
+      // One message per line is enough: a line with a mistake found here is not judged again by the server.
+      const local = new Set(errors.map((e) => e.line));
+      const all = [...errors, ...check.errors.filter((e) => !local.has(e.line))].sort((a, b) => a.line - b.line);
+      S.importPlan = { file: file.name, items, errors: all, created: check.created, updated: check.updated, newCategories: check.newCategories };
+      openImport();
+    } catch (error) {
+      S.importPlan = null;
+      openImport(error.message);
+    }
+  }
+
+  function exportProducts() {
+    const rows = [['ID', 'Name', 'Category', 'Unit', `Price (${S.config.currency.code})`, 'Old price', 'Stock', 'Visible', 'Image']];
+    for (const p of S.products) {
+      rows.push([p.id, p.name, catName(p.categoryId), p.unit, p.price / 10 ** decimals(), p.oldPrice ? p.oldPrice / 10 ** decimals() : '', p.stock, p.visible ? 'yes' : 'no', p.imageUrl && !p.imageUrl.startsWith('/') ? p.imageUrl : '']);
+    }
+    const day = shopTime(new Date().toISOString()).toISOString().slice(0, 10);
+    download(window.Sheet.writeXlsx(rows, 'Products'), `products-${day}.xlsx`);
+  }
+
+  // ---- one invoice (printable; "Save as PDF" in the print window makes a PDF)
+  function openInvoice(id) {
+    const i = S.invoiceById.get(Number(id));
+    if (!i) return;
+    const m = (amount) => `${i.currency} ${(amount / 10 ** i.decimals).toFixed(i.decimals)}`;
+    const d = shopTime(i.issuedAt);
+    const date = `${d.getUTCDate()} ${'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${clock(i.issuedAt)}`;
+    openDrawer(`<div class="row no-print" style="margin-bottom:12px"><span style="flex:1"></span><button class="btn ghost sm" data-a="print">${ic('print', 16)} Print or save as PDF</button><button class="x" data-a="close" aria-label="Close">${ic('x', 18)}</button></div>
+      <article class="invoice card pad">
+        <h2 class="d" style="font-size:22px">${esc(i.title)}</h2>
+        <dl class="dlist" style="margin-top:8px"><dt>Number</dt><dd><b>${esc(i.number)}</b></dd><dt>Date</dt><dd>${date}</dd>${i.orderCode ? `<dt>Order</dt><dd>${esc(i.orderCode)}</dd>` : ''}${i.reason ? `<dt>Reason</dt><dd>${esc(i.reason)}</dd>` : ''}</dl>
+        <div style="margin-top:12px;font-size:14px"><b>${esc(i.seller.name)}</b><br>${esc(i.seller.address)}${i.seller.trn ? `<br>TRN ${esc(i.seller.trn)}` : ''}${i.seller.phone ? `<br>${esc(i.seller.phone)}` : ''}</div>
+        <table class="tbl items" style="margin-top:12px"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Price</th><th class="num">Amount</th></tr></thead><tbody>
+          ${i.lines.map((l) => `<tr><td style="white-space:normal">${esc(l.name)} <span class="sec">${esc(l.unit)}</span>${l.quantity < l.ordered ? `<br><span class="sec" style="font-size:12px">ordered ${qty(l.ordered)}</span>` : ''}</td><td class="num">${qty(l.quantity)}</td><td class="num">${m(l.unitPrice)}</td><td class="num">${m(l.amount)}</td></tr>`).join('')}
+          ${i.deliveryFee ? `<tr><td>Delivery</td><td></td><td></td><td class="num">${m(i.deliveryFee)}</td></tr>` : ''}
+          ${i.vatRate ? `<tr><td class="sec">Total without VAT</td><td></td><td></td><td class="num">${m(i.net)}</td></tr><tr><td class="sec">VAT ${i.vatRate} %</td><td></td><td></td><td class="num">${m(i.vat)}</td></tr>` : ''}
+          <tr><td><b>${i.kind === 'credit' ? 'Credited' : 'Total'}${i.vatRate ? ' incl. VAT' : ''}</b></td><td></td><td></td><td class="num"><b>${m(i.total)}</b></td></tr></tbody></table>
+        ${i.vatRate ? '' : '<p class="sec" style="font-size:12px;margin-top:10px">The seller is not registered for VAT.</p>'}
+      </article>
+      ${i.orderId ? `<button class="btn ghost sm no-print" style="margin-top:12px" data-a="order" data-v="${i.orderId}">Open the order</button>` : ''}`);
   }
 
   // ---- team member
@@ -605,6 +831,40 @@
     twoStepOn: openTwoStepOn,
     twoStepOff: openTwoStepOff,
     stockAttention: () => { S.pcat = 'attention'; location.hash = 'products'; },
+    importProducts: () => { S.importPlan = null; openImport(); },
+    exportProducts,
+    invoice: (v) => openInvoice(v),
+    print: () => window.print(),
+    async runImport() {
+      const plan = S.importPlan;
+      if (!plan || plan.errors.length) return;
+      try {
+        const r = await sendImport(plan.items, false);
+        if (r.errors.length) { S.importPlan = { ...plan, errors: r.errors }; openImport(); return; }
+        S.importPlan = null;
+        await loadProducts();
+        closeDrawer();
+        toast(`${r.created} products added, ${r.updated} changed.`);
+        if (S.page === 'products') $('#view').innerHTML = PAGE.products();
+        renderNav();
+      } catch (error) { fail(error); }
+    },
+    async removePicture(id) {
+      if (!confirm('Remove the picture of this product?')) return;
+      try {
+        const r = await api('DELETE', `/v1/owner/products/${encodeURIComponent(id)}/image`);
+        Object.assign(S.products.find((x) => x.id === id), r.product);
+        openProduct(id);
+        if (S.page === 'products') $('#product-table').innerHTML = productTable();
+      } catch (error) { fail(error); }
+    },
+    async exportInvoices() {
+      try {
+        const response = await fetch(`${API}/v1/owner/invoices/export?from=${S.invFrom}&to=${S.invTo}`, { headers: { authorization: `Bearer ${S.token}` } });
+        if (!response.ok) throw new ApiError(response.status, 'error', 'The list could not be made.');
+        download(await response.blob(), `invoices-${S.invFrom}-${S.invTo}.csv`);
+      } catch (error) { fail(error); }
+    },
     async storeOpen() {
       const open = !S.config.open;
       if (!open && !confirm('Close the store? Customers cannot order until you open it again.')) return;
@@ -716,8 +976,12 @@
       const body = {
         name: f.get('name'), categoryId: f.get('categoryId'), unit: f.get('unit'), price: toMinor(f.get('price')),
         oldPrice: f.get('oldPrice') ? toMinor(f.get('oldPrice')) : null, stock: Number(f.get('stock') || 0), reorderLevel: Number(f.get('reorderLevel') || 0),
-        visible: f.get('visible') === 'on', imageUrl: f.get('imageUrl') || null,
+        visible: f.get('visible') === 'on',
       };
+      // Only a changed picture address is sent, so an uploaded picture stays.
+      const address = String(f.get('imageUrl') || '').trim();
+      const before = form.querySelector('#p-img')?.dataset.keep || '';
+      if (address !== (before.startsWith('/') ? '' : before)) body.imageUrl = address || null;
       if (!(body.price >= 0) || Number.isNaN(body.price)) { toast('Please enter a valid price.'); return; }
       try {
         if (id) await api('PATCH', `/v1/owner/products/${encodeURIComponent(id)}`, body);
@@ -772,6 +1036,12 @@
         loadPage();
       } catch (error) { fail(error); }
     },
+    async invRange(form) {
+      const f = new FormData(form);
+      S.invFrom = f.get('from');
+      S.invTo = f.get('to');
+      loadPage();
+    },
     async staffMsg(form) {
       const f = new FormData(form);
       try {
@@ -792,6 +1062,7 @@
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') closeDrawer();
     if (event.key === 'Enter' && event.target.matches('tr[data-a]')) event.target.click();
+    if ((event.key === 'Enter' || event.key === ' ') && event.target.matches('label[for]')) { event.preventDefault(); event.target.click(); }
   });
   document.addEventListener('submit', (event) => {
     const form = event.target.closest('form[data-form]');
@@ -807,6 +1078,9 @@
     if (key === 'pq' || key === 'pcat') $('#product-table').innerHTML = productTable();
   });
   document.addEventListener('change', async (event) => {
+    const fileKind = event.target.dataset?.file;
+    if (fileKind === 'picture') { uploadPicture(event.target.dataset.v, event.target.files[0]); return; }
+    if (fileKind === 'import') { readImport(event.target.files[0]); return; }
     const id = event.target.dataset?.stock;
     if (!id) return;
     const stock = Number(event.target.value);
