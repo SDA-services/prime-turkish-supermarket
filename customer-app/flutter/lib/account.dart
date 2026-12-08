@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
+import 'push.dart';
 import 'server.dart';
 import 'shop.dart';
 
@@ -53,6 +54,7 @@ class Account extends ChangeNotifier {
       final me = await Server.get('/v1/me', token: saved);
       profile = me['customer'] as Map<String, dynamic>;
       notifyListeners();
+      _enablePush();
     } on ServerException catch (error) {
       if (error.status == 401) {
         await _forget();
@@ -71,6 +73,18 @@ class Account extends ChangeNotifier {
       // Stays signed in until the app closes.
     }
     notifyListeners();
+    _enablePush();
+  }
+
+  /// Push messages about the customer's orders go to this phone.
+  void _enablePush() {
+    final token = _token;
+    if (token == null) {
+      return;
+    }
+    unawaited(Push.enable((push) async {
+      await Server.post('/v1/me/push', {'token': push, 'platform': Push.platform}, token);
+    }));
   }
 
   Future<void> _forget() async {
@@ -162,7 +176,7 @@ class Account extends ChangeNotifier {
     final token = _token;
     if (token != null) {
       try {
-        await Server.post('/v1/me/logout', null, token);
+        await Server.post('/v1/me/logout', {if (Push.token != null) 'pushToken': Push.token}, token);
       } on ServerException {
         // Signed out on this phone anyway.
       }
@@ -174,12 +188,14 @@ class Account extends ChangeNotifier {
         // Not signed in with Google on this phone.
       }
     }
+    await Push.disable();
     await _forget();
   }
 
   /// Deletes the account and all personal data on the server for good.
   Future<void> deleteAccount() async {
     await Server.send('DELETE', '/v1/me', token: _token);
+    await Push.disable();
     if (provider == 'google') {
       try {
         await GoogleSignIn.instance.disconnect();

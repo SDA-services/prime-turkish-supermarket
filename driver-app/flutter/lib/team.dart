@@ -5,6 +5,7 @@ import 'package:geolocator/geolocator.dart';
 
 import 'catalog.dart';
 import 'data.dart';
+import 'push.dart';
 import 'server.dart';
 import 'shop.dart';
 import 'theme.dart';
@@ -166,12 +167,30 @@ class TeamModel extends ChangeNotifier {
     _poll?.cancel();
     _poll = Timer.periodic(const Duration(seconds: 8), (_) => refresh());
     unawaited(_updateLocation());
+    _startPush();
+  }
+
+  StreamSubscription<Object>? _pushReceived;
+  StreamSubscription<Object>? _pushOpened;
+
+  /// New orders and messages arrive as push messages; the list is fetched at once.
+  void _startPush() {
+    final token = _token;
+    if (token == null) {
+      return;
+    }
+    unawaited(Push.enable((push) async {
+      await Server.post('/v1/staff/push', {'token': push, 'platform': Push.platform}, token);
+    }));
+    _pushReceived ??= Push.received.listen((_) => unawaited(refresh()));
+    _pushOpened ??= Push.opened.listen((_) => unawaited(refresh()));
   }
 
   void logOut() {
     if (live && _token != null) {
       final token = _token;
-      unawaited(Server.post('/v1/staff/logout', null, token).then((_) => null, onError: (_) => null));
+      unawaited(Server.post('/v1/staff/logout', {if (Push.token != null) 'pushToken': Push.token}, token).then((_) => null, onError: (_) => null));
+      unawaited(Push.disable());
       unawaited(Server.prefs?.remove('staff_token'));
     }
     _token = null;
@@ -437,6 +456,7 @@ class TeamModel extends ChangeNotifier {
   }
 
   void togglePacked(Order o, String productId) {
+    o.packedAmounts.remove(productId);
     final nowPacked = !o.packed.remove(productId);
     if (nowPacked) {
       o.packed.add(productId);
@@ -471,6 +491,20 @@ class TeamModel extends ChangeNotifier {
     say('Customer informed');
   }
 
+  /// Less was on the shelf than ordered (1.3 of 2 kg). The customer is told
+  /// and pays only what is packed: the card is charged when packing is done.
+  void packLess(Order o, String productId, double amount) {
+    if (live) {
+      _step(o, 'items/${Uri.encodeComponent(productId)}', body: {'action': 'quantity', 'quantity': amount}, done: 'Customer informed');
+      return;
+    }
+    final item = o.items.firstWhere((i) => i.productId == productId);
+    o.packed.add(productId);
+    o.packedAmounts[productId] = amount;
+    _add(o.id, ChatFrom.me, '${item.product.name}: only ${amountText(amount)} instead of ${item.quantity} was there. You only pay for ${amountText(amount)}.');
+    say('Customer informed');
+  }
+
   void remove(Order o, String productId) {
     if (live) {
       _step(o, 'items/${Uri.encodeComponent(productId)}', body: {'action': 'remove'}, done: 'Customer informed');
@@ -478,7 +512,7 @@ class TeamModel extends ChangeNotifier {
     }
     o.unavailable[productId] = Order.removed;
     final product = Catalog.product(productId);
-    _add(o.id, ChatFrom.me, '${product.name} is out of stock. I removed it and you get ${aed(product.price)} back.');
+    _add(o.id, ChatFrom.me, '${product.name} is out of stock. I took it off your order; you are not charged for it.');
     say('Customer informed');
   }
 

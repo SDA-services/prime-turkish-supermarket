@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../catalog.dart';
+import '../server.dart';
 import '../theme.dart';
 
 /// A product photo: from the web when the store set one in the dashboard,
@@ -22,7 +23,8 @@ class ProductImage extends StatelessWidget {
       child: AppIcon('basket', size: size * 0.42, color: AppColors.secondary),
     );
     if (url != null && url.isNotEmpty) {
-      return Image.network(url, width: size, height: size, fit: BoxFit.contain, excludeFromSemantics: true, errorBuilder: (_, __, ___) => empty);
+      // Pictures uploaded in the dashboard live on the shop's server (/v1/images/...).
+      return Image.network(url.startsWith('/') ? '${Server.url}$url' : url, width: size, height: size, fit: BoxFit.contain, excludeFromSemantics: true, errorBuilder: (_, __, ___) => empty);
     }
     if (product.hasBundledImage) {
       return Image.asset(product.image, width: size, height: size, fit: BoxFit.contain, excludeFromSemantics: true);

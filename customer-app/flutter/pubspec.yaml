@@ -29,6 +29,13 @@ dependencies:
   crypto: ^3.0.3
   # The login is kept in the phone's Keychain / Keystore.
   flutter_secure_storage: ^9.2.2
+  # Push messages (Firebase Cloud Messaging), switched on per shop.
+  firebase_core: ^4.0.0
+  firebase_messaging: ^16.0.0
+  # Invoice as a PDF to save or send.
+  pdf: ^3.11.0
+  share_plus: ">=11.0.0 <14.0.0"
+  path_provider: ^2.1.4
 
 dev_dependencies:
   # App icon per shop (shops/<id>/assets/icon.png, see tools/shop.mjs).

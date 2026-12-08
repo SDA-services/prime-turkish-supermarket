@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models.dart';
+import '../server.dart';
 import '../theme.dart';
 
 /// A product photo: from the web when the store set one in the dashboard,
@@ -18,7 +19,8 @@ class ProductImage extends StatelessWidget {
     final url = product.imageUrl;
     if (url != null && url.isNotEmpty) {
       return Image.network(
-        url,
+        // Pictures uploaded in the dashboard live on the shop's server (/v1/images/...).
+        url.startsWith('/') ? '${Server.url}$url' : url,
         width: width,
         height: height,
         fit: BoxFit.contain,

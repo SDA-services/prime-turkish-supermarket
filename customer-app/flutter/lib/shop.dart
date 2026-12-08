@@ -37,6 +37,14 @@ class Shop {
   static final String welcomeText = Uri.decodeComponent(const String.fromEnvironment('TEXT_WELCOME'));
   static final String tagline = Uri.decodeComponent(const String.fromEnvironment('TEXT_TAGLINE'));
 
+  /// Firebase project for push messages ("push" in shop.json). Empty: no push;
+  /// the app asks the server every few seconds instead.
+  static const String fcmProjectId = String.fromEnvironment('FCM_PROJECT_ID');
+  static const String fcmSenderId = String.fromEnvironment('FCM_SENDER_ID');
+  static const String fcmApiKey = String.fromEnvironment('FCM_API_KEY');
+  static const String fcmAndroidAppId = String.fromEnvironment('FCM_ANDROID_APP_ID');
+  static const String fcmIosAppId = String.fromEnvironment('FCM_IOS_APP_ID');
+
   /// Google Maps key of this app. Without it the apps show a drawn map.
   static const String mapsKey = String.fromEnvironment('MAPS_API_KEY');
   static bool get hasMaps => mapsKey.isNotEmpty;

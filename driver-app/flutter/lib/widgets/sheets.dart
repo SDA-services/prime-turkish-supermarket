@@ -28,16 +28,86 @@ Future<void> showMissingSheet(BuildContext context, Order order, String productI
           const SizedBox(height: 10),
         ],
         ActionButton(
-          label: 'Remove and Refund ${aed(product.price)}',
+          label: 'Less Is There',
+          kind: ActionKind.ghost,
+          onTap: () async {
+            final item = order.items.firstWhere((i) => i.productId == productId, orElse: () => OrderItem(productId, 1));
+            Navigator.of(sheetContext).pop();
+            final amount = await showAppSheet<double>(context, (_) => _LessSheet(item: item));
+            if (amount != null) {
+              team.packLess(order, productId, amount);
+            }
+          },
+        ),
+        const SizedBox(height: 10),
+        ActionButton(
+          label: 'Remove from Order',
           kind: ActionKind.ghost,
           onTap: () {
             team.remove(order, productId);
             Navigator.of(sheetContext).pop();
           },
         ),
+        const SizedBox(height: 6),
+        Text('The customer pays only for what is packed.', style: body(13, color: AppColors.secondary)),
       ],
     );
   });
+}
+
+/// How much was packed when less than ordered was on the shelf (1.3 of 2 kg).
+class _LessSheet extends StatefulWidget {
+  const _LessSheet({required this.item});
+
+  final OrderItem item;
+
+  @override
+  State<_LessSheet> createState() => _LessSheetState();
+}
+
+class _LessSheetState extends State<_LessSheet> {
+  final TextEditingController _amount = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final value = double.tryParse(_amount.text.trim().replaceAll(',', '.'));
+    final ordered = widget.item.quantity;
+    if (value == null || value <= 0 || value >= ordered) {
+      setState(() => _error = 'Enter an amount more than 0 and less than $ordered.');
+      return;
+    }
+    Navigator.of(context).pop(value);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.item.product;
+    return SheetFrame(
+      title: 'How much did you pack?',
+      children: [
+        const SizedBox(height: 4),
+        Text('${product.name}: ${widget.item.quantity} × ${product.unit} ordered.', style: body(15, color: AppColors.secondary)),
+        const FieldLabel('Packed amount'),
+        TextField(
+          controller: _amount,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: body(18),
+          decoration: fieldDecoration('for example 1.3'),
+          onSubmitted: (_) => _save(),
+        ),
+        if (_error != null) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_error!, style: body(14, color: AppColors.warn))),
+        const SizedBox(height: 12),
+        ActionButton(label: 'Save and Tell the Customer', onTap: _save),
+      ],
+    );
+  }
 }
 
 /// Asks why the rider cannot take a new order. Returns the reason, or null.

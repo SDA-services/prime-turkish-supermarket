@@ -7,6 +7,7 @@ import '../shop.dart';
 import '../theme.dart';
 import '../widgets/shop_images.dart';
 import 'address_screen.dart';
+import 'invoice_screen.dart';
 import 'product_screen.dart';
 import 'shop_screen.dart';
 import 'tracking_screen.dart';
@@ -379,7 +380,13 @@ class _AccountScreenState extends State<AccountScreen> {
                   children: [
                     for (var i = 0; i < _orders!.length && i < 10; i++) ...[
                       if (i > 0) separator,
-                      Padding(
+                      Pressable(
+                        // A delivered order has its invoice.
+                        onTap: _orders![i]['status'] == 'delivered'
+                            ? () => open<void>(context, InvoiceScreen(orderId: _orders![i]['id'] as int, orderCode: '${_orders![i]['code']}'))
+                            : null,
+                        label: 'Order ${_orders![i]['code']}',
+                        child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         child: Row(
                           children: [
@@ -389,15 +396,21 @@ class _AccountScreenState extends State<AccountScreen> {
                                 children: [
                                   Text('#${_orders![i]['code']}', style: body(16, weight: FontWeight.w600)),
                                   Text(
-                                    '${_statusLabel(_orders![i]['status'] as String? ?? '')} · ${_date(_orders![i])}',
+                                    '${_statusLabel(_orders![i]['status'] as String? ?? '')} · ${_date(_orders![i])}'
+                                    '${_orders![i]['status'] == 'delivered' ? ' · Invoice' : ''}',
                                     style: body(14, color: AppColors.secondary),
                                   ),
                                 ],
                               ),
                             ),
                             Text(aed(_orders![i]['total'] as int? ?? 0), style: body(16, weight: FontWeight.w600)),
+                            if (_orders![i]['status'] == 'delivered') ...[
+                              const SizedBox(width: 6),
+                              const AppIcon('chev_right', size: 16, color: Color(0xFF8E8E93)),
+                            ],
                           ],
                         ),
+                      ),
                       ),
                     ],
                   ],

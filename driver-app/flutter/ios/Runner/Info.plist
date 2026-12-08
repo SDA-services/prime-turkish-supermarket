@@ -8,6 +8,11 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>$(SHOP_APP_NAME)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<!-- Push messages (Firebase Cloud Messaging). -->
+		<string>remote-notification</string>
+	</array>
 	<key>GMSApiKey</key>
 	<string>$(MAPS_API_KEY)</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

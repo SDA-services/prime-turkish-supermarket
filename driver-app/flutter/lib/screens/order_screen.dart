@@ -703,11 +703,13 @@ class _ItemRow extends StatelessWidget {
     final gone = swap != null || removed;
     final packed = order.packed.contains(item.productId);
     final shown = swap ?? product;
+    final less = order.packedAmounts[item.productId];
 
     final details = <String>[
       shown.unit,
       if (swap != null) 'replaces ${product.name}',
       if (removed) 'removed, customer informed',
+      if (less != null) 'less packed, customer pays only this',
     ].join(' · ');
 
     return Padding(
@@ -735,7 +737,7 @@ class _ItemRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${item.quantity} × ${shown.name}',
+                  less != null ? '${amountText(less)} of ${item.quantity} × ${shown.name}' : '${item.quantity} × ${shown.name}',
                   style: body(16, color: removed ? AppColors.secondary : AppColors.ink, weight: FontWeight.w600).copyWith(
                     decoration: removed ? TextDecoration.lineThrough : TextDecoration.none,
                   ),

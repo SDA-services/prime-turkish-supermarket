@@ -26,7 +26,9 @@ oben den Knopf „Use this template". Das Produkt-Repository selbst sollte
 
 3. `shops/prime/shop.json` ausfüllen: Adresse, Position des Ladens, Farben,
    Liefergebiet, Gebühren, App-Namen, App-IDs (`ae.<firma>.<app>`, nach dem
-   ersten Store-Upload endgültig), Löschfrist (`privacy.retentionWeeks`).
+   ersten Store-Upload endgültig), Löschfrist (`privacy.retentionWeeks`),
+   Rechnungsdaten (`invoice`: Firmenname und Adresse laut Handelslizenz,
+   15-stellige TRN; ohne TRN gibt es Quittungen ohne VAT).
 4. Bilder nach `shops/prime/assets/`: `logo.png` (quadratisch), `icon.png`
    (1024 × 1024, App-Icon), optional `hero.png`.
 5. `node tools/shop.mjs check`, dann committen und pushen.
@@ -50,7 +52,10 @@ Updates ohne Konflikte durch.
 3. API-Token anlegen: My Profile → API Tokens → Create Token → Vorlage
    „Edit Cloudflare Workers", zusätzlich Account → **D1 → Edit**. Nur dieses
    eine Konto.
-4. Sicherheit im Cloudflare-Dashboard (einmal pro Konto):
+4. **R2 einschalten** (R2 > Enable, bis 10 GB frei): Speicher für die
+   Produktbilder. Der Server-Workflow legt den Speicher `<shop>-images` selbst
+   an. Ohne R2 gehen im Dashboard nur Bild-Adressen aus dem Internet.
+5. Sicherheit im Cloudflare-Dashboard (einmal pro Konto):
    - eigene Domain verbinden (z. B. `api.prime-shop.ae`), SSL/TLS **Full (strict)**
    - **Always Use HTTPS** und **HSTS** an
    - **Bot Fight Mode** an
@@ -75,6 +80,7 @@ Settings → Secrets and variables → Actions.
 | `GOOGLE_MAPS_BROWSER_KEY` | Variable | Google Cloud, Browser-Schlüssel (Dashboard) |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID` | Variable | Apple Developer → Membership / Keys |
 | `APPLE_PRIVATE_KEY` | Secret | Inhalt der `.p8`-Datei (Sign in with Apple Key) |
+| `FCM_SERVICE_ACCOUNT` | Secret | Firebase > Projekteinstellungen > Dienstkonten > Neuen privaten Schlüssel (ganze JSON-Datei) |
 | `API_URL` | Variable | nach dem ersten Server-Lauf (Schritt 6) |
 
 Der **Datenschlüssel** für die Verschlüsselung (`DATA_KEY`) wird beim ersten
@@ -93,6 +99,26 @@ lesbar.
    - **Web application** → ID in `shop.json` als `login.googleServerClientId`
    - **Android** (App-ID + SHA-1 des Signatur-Schlüssels) → nichts eintragen
    - **iOS** (Bundle-ID) → ID als `login.googleIosClientId`
+
+## 4b. Firebase (Push-Nachrichten)
+
+1. console.firebase.google.com > Projekt hinzufügen > das Google-Cloud-Projekt
+   des Ladens auswählen (Schritt 4).
+2. Vier Apps hinzufügen: Android und iOS für die Kunden-App, Android und iOS
+   für die Team-App, jeweils mit der App-ID aus `shop.json`. Die Dateien
+   `google-services.json` und `GoogleService-Info.plist` braucht ihr nicht.
+3. Aus Projekteinstellungen > Allgemein in `shop.json` unter `push` eintragen:
+   Projekt-ID, Sender-ID (Projektnummer), Web-API-Schlüssel und die vier App-IDs
+   (`1:…:android:…`, `1:…:ios:…`). Diese IDs sind nicht geheim.
+4. Projekteinstellungen > Dienstkonten > neuen privaten Schlüssel erzeugen >
+   Inhalt als GitHub-Secret `FCM_SERVICE_ACCOUNT`.
+5. Für iPhone: Projekteinstellungen > Cloud Messaging > APNs-Authentifizierungs-
+   schlüssel hochladen (Apple Developer > Keys > neuer Key mit „Apple Push
+   Notifications service“). Beide App-IDs bei Apple brauchen „Push
+   Notifications“.
+
+Ohne Firebase funktionieren die Apps weiter, sie fragen dann alle paar
+Sekunden beim Server nach und es gibt keine Nachricht bei geschlossener App.
 
 ## 5. Apple (Entwicklerkonto des Ladens)
 
@@ -116,7 +142,10 @@ lesbar.
    (Apple-Konto des Ladens).
 3. Dashboard unter der Server-Adresse öffnen → „First start" mit `SETUP_KEY` →
    Inhaber-Login anlegen → **Settings → Two-step login einschalten**.
-4. Produkte, Kategorien, Fahrer anlegen. Testbestellung mit Stripe-Testkarte.
+4. Produkte per Excel importieren (Products > Import from Excel; mit
+   „Excel“ die aktuelle Liste als Vorlage herunterladen), Bilder im Produkt
+   hochladen, Fahrer anlegen. Testbestellung mit Stripe-Testkarte bis zur
+   Lieferung: dann erscheint die Rechnung in der App und unter Invoices.
 5. Vor dem Start: Stripe auf Live-Schlüssel, `TEST_PAYMENTS=false`,
    `DEMO_BUILD=false`.
 
@@ -124,6 +153,6 @@ lesbar.
 
 | Was | Wo | Wer |
 |---|---|---|
-| Ladenname, Liefergebühr, Öffnen/Schließen, Produkte, Bilder-Adressen, Fahrer | Dashboard | Laden |
-| Farben, Texte, Logo, App-Icon, Liefergebiet, Löschfrist, App-Namen | `shops/<id>/` | SDA |
+| Ladenname, Liefergebühr, Öffnen/Schließen, Produkte (auch per Excel), Produktbilder, Fahrer, Rechnungsliste | Dashboard | Laden |
+| Farben, Texte, Logo, App-Icon, Liefergebiet, Löschfrist, App-Namen, Rechnungsdaten (TRN), Firebase-IDs | `shops/<id>/` | SDA |
 | Eigene Screens, andere Anordnung, neue Funktionen | Code im Kunden-Repository | SDA |

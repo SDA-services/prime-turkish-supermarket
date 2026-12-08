@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'push.dart';
 import 'screens/call_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
@@ -11,6 +12,8 @@ import 'theme.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Server.init();
+  // Push messages, if the shop has a Firebase project (shop.json "push").
+  await Push.init().timeout(const Duration(seconds: 6), onTimeout: () {});
   runApp(const TeamApp());
 }
 

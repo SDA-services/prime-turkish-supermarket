@@ -42,6 +42,12 @@ extension OrderGroupInfo on OrderGroup {
       };
 }
 
+/// 1.3 instead of 1.300, 2 instead of 2.0.
+String amountText(num value) {
+  final rounded = (value * 1000).round() / 1000;
+  return rounded == rounded.roundToDouble() ? rounded.toInt().toString() : rounded.toString();
+}
+
 class OrderItem {
   const OrderItem(this.productId, this.quantity, {this.name, this.unit, this.price});
 
@@ -135,6 +141,10 @@ class Order {
       switch (item['state']) {
         case 'packed':
           packed.add(id);
+          final amount = item['packedQuantity'];
+          if (amount is num) {
+            order.packedAmounts[id] = amount.toDouble();
+          }
         case 'removed':
           order.unavailable[id] = removed;
         case 'replaced':
@@ -210,6 +220,10 @@ class Order {
 
   /// Product ids that are already in the bag.
   final Set<String> packed;
+
+  /// Products of which less was on the shelf than ordered: product id to the
+  /// amount that was packed (1.3 of 2 kg). The customer pays only that.
+  final Map<String, double> packedAmounts = <String, double>{};
 
   /// Products that were not on the shelf: product id to the id of the
   /// replacement, or [removed] when it was taken off the order.

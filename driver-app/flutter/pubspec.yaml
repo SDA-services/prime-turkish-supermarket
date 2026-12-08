@@ -20,6 +20,9 @@ dependencies:
   google_maps_flutter: ^2.10.0
   # Route in Google Maps, phone calls.
   url_launcher: ^6.3.0
+  # Push messages (Firebase Cloud Messaging), switched on per shop.
+  firebase_core: ^4.0.0
+  firebase_messaging: ^16.0.0
 
 dev_dependencies:
   flutter_test:
