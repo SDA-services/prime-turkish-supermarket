@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'account.dart';
 import 'api.dart';
 import 'cart.dart';
+import 'screens/home_shell.dart';
 import 'screens/welcome_screen.dart';
 import 'server.dart';
 import 'shop.dart';
@@ -12,6 +14,8 @@ Future<void> main() async {
   await Server.init();
   // The shop's real products; the sample catalogue stays when the server cannot be reached.
   await loadCatalog().timeout(const Duration(seconds: 6), onTimeout: () => false);
+  // Signed in before: straight into the shop.
+  await Account.instance.restore().timeout(const Duration(seconds: 6), onTimeout: () {});
   runApp(const BaqalaApp());
 }
 
@@ -43,7 +47,7 @@ class _BaqalaAppState extends State<BaqalaApp> {
           colorScheme: ColorScheme.fromSeed(seedColor: AppColors.brand),
           scaffoldBackgroundColor: AppColors.background,
         ),
-        home: const WelcomeScreen(),
+        home: Account.instance.signedIn ? const HomeShell() : const WelcomeScreen(),
       ),
     );
   }

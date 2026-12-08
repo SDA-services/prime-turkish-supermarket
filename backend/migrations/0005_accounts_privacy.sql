@@ -10,6 +10,9 @@ CREATE TABLE customers (
   provider TEXT NOT NULL CHECK (provider IN ('apple', 'google', 'demo')),
   profile TEXT,
   address TEXT,
+  -- Apple refresh token (encrypted), only to revoke the Apple login when the
+  -- customer deletes the account, as Apple requires.
+  provider_token TEXT,
   created_at TEXT NOT NULL,
   last_login_at TEXT NOT NULL
 );

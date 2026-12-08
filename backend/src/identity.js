@@ -106,5 +106,61 @@ export async function verifyIdToken(env, provider, token, { nonce } = {}) {
     email: typeof claims.email === 'string' ? claims.email : '',
     emailVerified: claims.email_verified === true || claims.email_verified === 'true',
     name: typeof claims.name === 'string' ? claims.name : '',
+    audience: aud.find((a) => audiences.includes(a)),
   };
+}
+
+// ---------------------------------------------------------------- Apple tokens
+// Apple requires apps with Sign in with Apple to revoke the login when the
+// customer deletes the account. For that the server keeps Apple's refresh
+// token. Needs the shop's Apple key: APPLE_TEAM_ID, APPLE_KEY_ID and the
+// secret APPLE_PRIVATE_KEY (the .p8 file). Without them nothing is stored.
+
+const appleBase = (env) => env.APPLE_AUTH_BASE || 'https://appleid.apple.com';
+const b64url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+async function appleClientSecret(env, clientId) {
+  const pem = String(env.APPLE_PRIVATE_KEY || '').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const now = Math.floor(Date.now() / 1000);
+  const head = b64url(new TextEncoder().encode(JSON.stringify({ alg: 'ES256', kid: env.APPLE_KEY_ID })));
+  const body = b64url(new TextEncoder().encode(JSON.stringify({ iss: env.APPLE_TEAM_ID, iat: now, exp: now + 300, aud: 'https://appleid.apple.com', sub: clientId })));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(`${head}.${body}`)));
+  return `${head}.${body}.${b64url(sig)}`;
+}
+
+export const appleKeysReady = (env) => Boolean(env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY);
+
+/** Exchanges the one-time authorization code for Apple's refresh token. Null if not possible. */
+export async function appleRefreshToken(env, code, clientId) {
+  if (!appleKeysReady(env) || !code || !clientId) return null;
+  try {
+    const response = await fetch(`${appleBase(env)}/auth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: clientId, client_secret: await appleClientSecret(env, clientId) }),
+    });
+    const data = await response.json().catch(() => ({}));
+    return response.ok && data.refresh_token ? { token: data.refresh_token, clientId } : null;
+  } catch (error) {
+    console.error('Apple token exchange failed', error);
+    return null;
+  }
+}
+
+/** Revokes the Apple login (best effort). */
+export async function appleRevoke(env, stored) {
+  if (!appleKeysReady(env) || !stored?.token) return false;
+  try {
+    const response = await fetch(`${appleBase(env)}/auth/revoke`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: stored.clientId, client_secret: await appleClientSecret(env, stored.clientId), token: stored.token, token_type_hint: 'refresh_token' }),
+    });
+    return response.ok;
+  } catch (error) {
+    console.error('Apple revoke failed', error);
+    return false;
+  }
 }

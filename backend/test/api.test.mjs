@@ -110,8 +110,9 @@ r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ i
 check('a token for another app is refused', r.status === 401, r);
 r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: 1000 }) } });
 check('an expired token is refused', r.status === 401, r);
-r = await call('POST', '/v1/auth/apple', { body: { identityToken: await signToken({ iss: 'https://appleid.apple.com', aud: 'ae.baqala.baqala', sub: 'a-1', nonce: sha256hex('raw-nonce-1'), exp: inAnHour }), nonce: 'raw-nonce-1', givenName: 'Lina', familyName: 'K.' } });
+r = await call('POST', '/v1/auth/apple', { body: { identityToken: await signToken({ iss: 'https://appleid.apple.com', aud: 'ae.baqala.baqala', sub: 'a-1', nonce: sha256hex('raw-nonce-1'), exp: inAnHour }), nonce: 'raw-nonce-1', givenName: 'Lina', familyName: 'K.', authorizationCode: 'code-1' } });
 check('customer signs in with Apple (nonce checked)', r.status === 200 && r.data.customer.name === 'Lina K.' && r.data.customer.provider === 'apple', r);
+const appleCustomer = r.data;
 r = await call('POST', '/v1/auth/apple', { body: { identityToken: await signToken({ iss: 'https://appleid.apple.com', aud: 'ae.baqala.baqala', sub: 'a-1', nonce: sha256hex('raw-nonce-1'), exp: inAnHour }), nonce: 'other-nonce' } });
 check('an Apple token with the wrong nonce is refused', r.status === 401, r);
 r = await call('POST', '/v1/auth/demo', { body: { name: 'Omar H.' } });
@@ -249,6 +250,10 @@ r = await call('GET', `/v1/owner/orders/${openOrder.id}`, { token: owner });
 check('the orders of a deleted account keep no personal data', r.data.order.privacyRemoved && r.data.order.customer.name === '' && r.data.order.total > 0, r.data.order);
 r = await call('POST', '/v1/auth/google', { body: { idToken: await signToken({ iss: 'https://accounts.google.com', aud: 'test-google-client', sub: 'g-123', exp: inAnHour }) } });
 check('signing in again after deleting starts a new, empty account', r.status === 200 && r.data.customer.id !== googleCustomer.customer.id && r.data.customer.phone === '', r);
+
+r = await call('DELETE', '/v1/me', { token: appleCustomer.token });
+const revokedList = (await (await fetch(`${MOCK}/test/revoked`)).json()).revoked;
+check('deleting an Apple account also revokes the Apple login', r.status === 200 && revokedList.includes('rt-code-1'), revokedList);
 
 // ---- security: two-step login, audit log, headers ----
 r = await call('POST', '/v1/owner/2fa/start', { token: owner });

@@ -74,6 +74,10 @@ jobs:
       SHOP: ${{ vars.SHOP || 'demo' }}
       GOOGLE_MAPS_SERVER_KEY: ${{ secrets.GOOGLE_MAPS_SERVER_KEY }}
       GOOGLE_MAPS_BROWSER_KEY: ${{ vars.GOOGLE_MAPS_BROWSER_KEY }}
+      # Sign in with Apple: revoking the Apple login when a customer deletes the account.
+      APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
+      APPLE_PRIVATE_KEY: ${{ secrets.APPLE_PRIVATE_KEY }}
     steps:
       - name: Check that the Cloudflare secrets exist
         id: ready
@@ -127,6 +131,12 @@ jobs:
           if [ "$ALLOW_LIVE_PAYMENTS" = "yes" ]; then
             echo "yes" | npx wrangler secret put ALLOW_LIVE_PAYMENTS -c wrangler.deploy.json
           fi
+      - name: Store the Apple key
+        if: steps.ready.outputs.ok == 'true' && env.APPLE_PRIVATE_KEY != ''
+        run: |
+          echo "$APPLE_PRIVATE_KEY" | npx wrangler secret put APPLE_PRIVATE_KEY -c wrangler.deploy.json
+          echo "$APPLE_TEAM_ID" | npx wrangler secret put APPLE_TEAM_ID -c wrangler.deploy.json
+          echo "$APPLE_KEY_ID" | npx wrangler secret put APPLE_KEY_ID -c wrangler.deploy.json
       - name: Store the Google Maps server key
         if: steps.ready.outputs.ok == 'true' && env.GOOGLE_MAPS_SERVER_KEY != ''
         run: echo "$GOOGLE_MAPS_SERVER_KEY" | npx wrangler secret put GOOGLE_MAPS_SERVER_KEY -c wrangler.deploy.json

@@ -20,6 +20,21 @@ class Shop {
   static const int deliveryRadiusKm = int.fromEnvironment('DELIVERY_RADIUS_KM', defaultValue: 8);
   static const int deliveryMinutes = int.fromEnvironment('DELIVERY_MINUTES', defaultValue: 30);
 
+  /// Customer sign-in (shops/<id>/shop.json, "login").
+  static const bool loginApple = bool.fromEnvironment('LOGIN_APPLE', defaultValue: true);
+  static const bool loginGoogle = bool.fromEnvironment('LOGIN_GOOGLE', defaultValue: true);
+  static const String appleServicesId = String.fromEnvironment('APPLE_SERVICES_ID');
+  static const String googleServerClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
+  static const String googleIosClientId = String.fromEnvironment('GOOGLE_IOS_CLIENT_ID');
+
+  /// Weeks after which the shop deletes personal data of finished orders.
+  static const int privacyWeeks = int.fromEnvironment('PRIVACY_WEEKS', defaultValue: 8);
+
+  /// Texts of the shop ("ui.texts" in shop.json). Empty: the app's own wording.
+  static const String welcomeTitle = String.fromEnvironment('TEXT_WELCOME_TITLE');
+  static const String welcomeText = String.fromEnvironment('TEXT_WELCOME');
+  static const String tagline = String.fromEnvironment('TEXT_TAGLINE');
+
   /// Google Maps key of this app. Without it the apps show a drawn map.
   static const String mapsKey = String.fromEnvironment('MAPS_API_KEY');
   static bool get hasMaps => mapsKey.isNotEmpty;

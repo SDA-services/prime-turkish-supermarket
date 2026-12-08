@@ -1,3 +1,4 @@
+import 'account.dart';
 import 'models.dart';
 import 'server.dart';
 
@@ -18,12 +19,13 @@ class Api {
 
   static bool get enabled => Server.enabled;
 
+  // The customer's login goes with every call (orders need it).
   static Future<Map<String, dynamic>> post(String path, Map<String, dynamic> body, {String? trackingToken}) {
-    return Server.post(path, body, null, trackingToken == null ? null : {'x-tracking-token': trackingToken});
+    return Server.post(path, body, Account.instance.token, trackingToken == null ? null : {'x-tracking-token': trackingToken});
   }
 
   static Future<Map<String, dynamic>> get(String path, {String? trackingToken}) {
-    return Server.get(path, headers: trackingToken == null ? null : {'x-tracking-token': trackingToken});
+    return Server.get(path, token: Account.instance.token, headers: trackingToken == null ? null : {'x-tracking-token': trackingToken});
   }
 }
 

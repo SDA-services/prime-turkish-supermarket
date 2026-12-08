@@ -3,3 +3,4 @@
 SHOP_BUNDLE_ID=ae.baqala.baqala
 SHOP_APP_NAME=baqala
 MAPS_API_KEY=
+GOOGLE_REVERSED_CLIENT_ID=com.googleusercontent.apps.none

@@ -19,7 +19,7 @@ import {
   startPayment, syncPayment, verifyWebhook,
 } from './payments.js';
 import { dayStart, distanceKm, localModifier, money, publicShop, shopOf } from './shop.js';
-import { verifyIdToken } from './identity.js';
+import { appleRefreshToken, appleRevoke, verifyIdToken } from './identity.js';
 import { lookupHash, seal, unseal } from './vault.js';
 import { totpCheck, totpSecret, totpUri } from './totp.js';
 
@@ -504,7 +504,7 @@ async function customerOut(env, row) {
   };
 }
 
-async function signIn(env, db, provider, subject, details) {
+async function signIn(env, db, provider, subject, details, providerToken = null) {
   const identity = await lookupHash(env, `${provider}:${subject}`);
   const time = now();
   let row = await db.prepare('SELECT * FROM customers WHERE identity = ?').bind(identity).first();
@@ -518,6 +518,7 @@ async function signIn(env, db, provider, subject, details) {
     const next = { ...profile, name: profile.name || details.name || '', email: details.email || profile.email || '' };
     await db.prepare('UPDATE customers SET profile = ?, last_login_at = ? WHERE id = ?').bind(await seal(env, next), time, row.id).run();
   }
+  if (providerToken) await db.prepare('UPDATE customers SET provider_token = ? WHERE identity = ?').bind(await seal(env, providerToken), identity).run();
   row = await db.prepare('SELECT * FROM customers WHERE identity = ?').bind(identity).first();
   return json({ ...(await createSession(db, 'customer', row.id)), customer: await customerOut(env, row) });
 }
@@ -536,7 +537,9 @@ route('POST', '/v1/auth/apple', null, async ({ db, env, request, body }) => {
     nonce: text(input.nonce, 'nonce', { max: 200 }),
   });
   const name = [input.givenName, input.familyName].filter((part) => typeof part === 'string' && part.trim()).join(' ').slice(0, 80);
-  return signIn(env, db, 'apple', who.subject, { name, email: who.email });
+  // Kept only to revoke the Apple login when the account is deleted.
+  const appleToken = await appleRefreshToken(env, text(input.authorizationCode, 'authorizationCode', { max: 2000, required: false }), who.audience);
+  return signIn(env, db, 'apple', who.subject, { name, email: who.email }, appleToken);
 });
 
 /**
@@ -599,7 +602,7 @@ route('POST', '/v1/me/logout', 'customer', async ({ db, session }) => {
  * data of its orders are removed from the database for good. Amounts and items
  * of past orders stay without any link to the person (bookkeeping).
  */
-route('DELETE', '/v1/me', 'customer', async ({ db, customer }) => {
+route('DELETE', '/v1/me', 'customer', async ({ db, env, customer }) => {
   const open = await db
     .prepare(`SELECT COUNT(*) AS n FROM orders WHERE customer_id = ? AND status IN ('new', 'packing', 'ready', 'onway', 'arrived')`)
     .bind(customer.id)
@@ -607,6 +610,8 @@ route('DELETE', '/v1/me', 'customer', async ({ db, customer }) => {
   if (open.n) throw new HttpError(409, 'open_orders', 'You have an order on its way. You can delete your account once it is delivered.');
   const orders = await all(db.prepare('SELECT id FROM orders WHERE customer_id = ?').bind(customer.id));
   await forgetOrders(db, orders.map((o) => o.id));
+  // Sign in with Apple: the Apple login for this shop is revoked too.
+  if (customer.provider === 'apple' && customer.provider_token) await appleRevoke(env, await unseal(env, customer.provider_token));
   await db.batch([
     db.prepare(`DELETE FROM sessions WHERE role = 'customer' AND subject_id = ?`).bind(customer.id),
     db.prepare('UPDATE orders SET customer_id = NULL WHERE customer_id = ?').bind(customer.id),

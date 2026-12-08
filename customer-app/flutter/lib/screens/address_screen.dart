@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../account.dart';
 import '../api.dart';
 import '../cart.dart';
 import '../shop.dart';
@@ -68,6 +69,25 @@ class _AddressScreenState extends State<AddressScreen> {
     _area.text = cart.area;
     _lat = cart.lat;
     _lng = cart.lng;
+    // Signed in: fill the gaps from the account (name, phone, last address).
+    final account = Account.instance;
+    if (account.signedIn) {
+      if (_name.text.isEmpty) {
+        _name.text = account.name;
+      }
+      if (_phone.text.isEmpty) {
+        _phone.text = account.phone;
+      }
+      final saved = account.address;
+      if (saved != null && (cart.lat == null || _street.text.isEmpty)) {
+        final line = saved['line'] as String? ?? '';
+        _street.text = line.split(',').first.trim();
+        _area.text = saved['area'] as String? ?? _area.text;
+        _note.text = _note.text.isEmpty ? saved['note'] as String? ?? '' : _note.text;
+        _lat = (saved['lat'] as num?)?.toDouble() ?? _lat;
+        _lng = (saved['lng'] as num?)?.toDouble() ?? _lng;
+      }
+    }
   }
 
   /// The map came to rest: ask the server which street is under the pin.

@@ -36,6 +36,8 @@ start_server() { # port state-dir log, then extra --var arguments
     --var DATA_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY= --var DEMO_LOGIN:yes \
     --var GOOGLE_JWKS_URL:http://127.0.0.1:12111/jwks/google --var APPLE_JWKS_URL:http://127.0.0.1:12111/jwks/apple \
     --var GOOGLE_CLIENT_IDS:test-google-client --var APPLE_CLIENT_IDS:ae.baqala.baqala,test.services \
+    --var APPLE_AUTH_BASE:http://127.0.0.1:12111 --var APPLE_TEAM_ID:TESTTEAM01 --var APPLE_KEY_ID:TESTKEY001 \
+    --var "APPLE_PRIVATE_KEY:$(node -e "const {generateKeyPairSync}=require('crypto');process.stdout.write(generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey.export({type:'pkcs8',format:'der'}).toString('base64'))")" \
     "$@" >"$log" 2>&1 &
   PIDS+=($!)
   wait_for "http://127.0.0.1:$port/v1/health" "$log"

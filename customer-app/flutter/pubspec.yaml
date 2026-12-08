@@ -22,14 +22,25 @@ dependencies:
   geolocator: ^14.0.0
   # Calling the store.
   url_launcher: ^6.3.0
+  # Customer sign-in: Sign in with Apple and Google Sign-In.
+  sign_in_with_apple: ^8.0.0
+  google_sign_in: ^7.2.0
+  # One-time value (nonce) for Sign in with Apple.
+  crypto: ^3.0.3
+  # The login is kept in the phone's Keychain / Keystore.
+  flutter_secure_storage: ^9.2.2
 
 dev_dependencies:
+  # App icon per shop (shops/<id>/assets/icon.png, see tools/shop.mjs).
+  flutter_launcher_icons: ^0.14.0
   flutter_test:
     sdk: flutter
 
 flutter:
   assets:
     - assets/images/
+    # Pictures of the shop (tools/shop.mjs copies them from shops/<id>/assets).
+    - assets/shop/
     - assets/icons/
   fonts:
     - family: Nunito

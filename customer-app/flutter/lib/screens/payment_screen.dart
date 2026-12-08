@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import '../account.dart';
 import '../api.dart';
 import '../cart.dart';
 import '../checkout.dart';
 import '../theme.dart';
 import 'home_shell.dart';
+import 'welcome_screen.dart';
 
 /// Payment.
 ///
@@ -109,6 +111,19 @@ class _PaymentScreenState extends State<PaymentScreen> {
   Future<void> _pay(CartModel cart) async {
     if (_busy) {
       return;
+    }
+    // Orders need an account (Sign in with Apple or Google).
+    if (Api.enabled && !Account.instance.signedIn) {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: AppColors.nightSheet,
+        shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(28))),
+        builder: (_) => SignInSheet(signUp: false, onDone: () {}),
+      );
+      if (!mounted || !Account.instance.signedIn) {
+        return;
+      }
     }
     if (Api.enabled) {
       setState(() {

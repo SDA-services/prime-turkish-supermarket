@@ -24,6 +24,7 @@ function signToken(claims, wrongKey) {
 
 const PORT = Number(process.env.MOCK_STRIPE_PORT || 12111);
 const intents = new Map();
+const revoked = [];
 const charges = new Map();
 const idempotent = new Map();
 let counter = 0;
@@ -54,6 +55,14 @@ const server = http.createServer(async (req, res) => {
     const input = JSON.parse(raw || '{}');
     return send(res, 200, { token: signToken(input.claims, input.wrongKey) });
   }
+
+  // Apple token stand-ins: code -> refresh token, and revocation.
+  if (path === '/auth/token') return send(res, form.get('client_secret')?.split('.').length === 3 ? 200 : 400, { refresh_token: `rt-${form.get('code')}` });
+  if (path === '/auth/revoke') {
+    revoked.push(form.get('token'));
+    return send(res, 200, {});
+  }
+  if (path === '/test/revoked') return send(res, 200, { revoked });
 
   // Google Geocoding stand-in (used by /v1/geo/...).
   if (path === '/maps/api/geocode/json') {

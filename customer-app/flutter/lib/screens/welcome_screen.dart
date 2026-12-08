@@ -1,9 +1,13 @@
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart' show SignInWithAppleButton, SignInWithAppleButtonStyle;
 
+import '../account.dart';
 import '../api.dart';
 import '../models.dart';
+import '../server.dart';
 import '../shop.dart';
 import '../theme.dart';
 import '../widgets/server_dialog.dart';
@@ -61,10 +65,10 @@ class WelcomeScreen extends StatelessWidget {
                       child: Text(Shop.shortName, textAlign: TextAlign.center, style: display(20, color: AppColors.lime)),
                     ),
                     const SizedBox(height: 6),
-                    Text('Market fresh.\nAt your door.', textAlign: TextAlign.center, style: display(34, color: AppColors.white)),
+                    Text(Shop.welcomeTitle.isEmpty ? 'Market fresh.\nAt your door.' : Shop.welcomeTitle, textAlign: TextAlign.center, style: display(34, color: AppColors.white)),
                     const SizedBox(height: 8),
                     Text(
-                      'Groceries from ${Shop.name}, now or in a time slot you choose.',
+                      Shop.welcomeText.isEmpty ? 'Groceries from ${Shop.name}, now or in a time slot you choose.' : Shop.welcomeText,
                       textAlign: TextAlign.center,
                       style: body(16, color: AppColors.nightSoft),
                     ),
@@ -240,7 +244,8 @@ class _TileWallState extends State<_TileWall> with SingleTickerProviderStateMixi
   }
 }
 
-/// Bottom sheet with the sign-in options and, one tap further, the email form.
+/// Bottom sheet with the sign-in options: Apple and Google only. A demo
+/// sign-in appears when the app talks to a demo server without either.
 class SignInSheet extends StatefulWidget {
   const SignInSheet({super.key, required this.signUp, required this.onDone});
 
@@ -253,128 +258,117 @@ class SignInSheet extends StatefulWidget {
 
 class _SignInSheetState extends State<SignInSheet> {
   late bool _signUp = widget.signUp;
-  bool _emailForm = false;
-  bool _showPassword = false;
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _run(Future<bool> Function() signIn) async {
+    if (_busy) {
+      return;
+    }
+    if (!Server.enabled) {
+      // Without a server the app is a demo with sample data: just go in.
+      _finish();
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final done = await signIn();
+      if (!mounted) {
+        return;
+      }
+      if (done) {
+        _finish();
+      } else {
+        setState(() => _busy = false);
+      }
+    } on ServerException catch (error) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = error.message;
+        });
+      }
+    }
+  }
 
   void _finish() {
     Navigator.of(context).pop();
     widget.onDone();
   }
 
-  InputDecoration _field(String hint, {Widget? suffix}) {
-    return InputDecoration(
-      hintText: hint,
-      hintStyle: body(16, color: const Color(0xFF9AA59E)),
-      filled: true,
-      fillColor: AppColors.nightField,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-      suffixIcon: suffix,
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: AppColors.nightLink, width: 2),
+  Widget _providerButton({required String label, required String icon, required bool dark, required VoidCallback onTap}) {
+    return Pressable(
+      onTap: _busy ? null : onTap,
+      label: label,
+      child: Container(
+        height: 52,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: dark ? const Color(0xFF000000) : AppColors.white,
+          borderRadius: BorderRadius.circular(26),
+          border: dark ? Border.all(color: AppColors.nightLine, width: 1.5) : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(icon, style: body(20, color: dark ? AppColors.white : const Color(0xFF000000), weight: FontWeight.w700)),
+            const SizedBox(width: 10),
+            Text(label, style: body(17, color: dark ? AppColors.white : const Color(0xFF000000), weight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Apple's own button, as Apple's design rules ask for.
+  Widget _appleButton(String verb, VoidCallback onTap) {
+    return SizedBox(
+      height: 52,
+      child: SignInWithAppleButton(
+        text: '$verb with Apple',
+        height: 52,
+        style: SignInWithAppleButtonStyle.white,
+        borderRadius: const BorderRadius.all(Radius.circular(26)),
+        onPressed: _busy ? () {} : onTap,
       ),
     );
   }
 
   List<Widget> _options() {
-    // iPhone offers Apple, Android offers Google. Samsung account on both.
-    final isIPhone = defaultTargetPlatform == TargetPlatform.iOS;
-    final provider = isIPhone ? 'Apple' : 'Google';
     final verb = _signUp ? 'Sign up' : 'Sign in';
-    return [
-      Pressable(
-        onTap: _finish,
-        label: '$verb with $provider',
-        child: Container(
-          height: 52,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(26)),
-          child: Text('$verb with $provider', style: body(17, color: const Color(0xFF000000), weight: FontWeight.w600)),
+    final account = Account.instance;
+    final apple = Account.appleAvailable;
+    final google = Account.googleAvailable;
+    final buttons = <Widget>[
+      // Apple's button comes first on iPhone, as Apple asks.
+      if (apple && Platform.isIOS) _appleButton(verb, () => _run(account.signInWithApple)),
+      if (google) _providerButton(label: '$verb with Google', icon: 'G', dark: false, onTap: () => _run(account.signInWithGoogle)),
+      if (apple && !Platform.isIOS) _appleButton(verb, () => _run(account.signInWithApple)),
+      if (!apple && !google)
+        _providerButton(
+          label: Server.enabled ? 'Demo sign-in' : 'Continue',
+          icon: '→',
+          dark: false,
+          onTap: () => _run(() async {
+            await account.signInDemo('Demo Customer');
+            return true;
+          }),
         ),
-      ),
-      const SizedBox(height: 10),
-      _OutlineButton(label: '$verb with Samsung account', onTap: _finish),
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          children: [
-            const Expanded(child: ColoredBox(color: AppColors.nightLine, child: SizedBox(height: 1))),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text('or', style: body(13, color: AppColors.nightSoft)),
-            ),
-            const Expanded(child: ColoredBox(color: AppColors.nightLine, child: SizedBox(height: 1))),
-          ],
-        ),
-      ),
-      _OutlineButton(
-        label: _signUp ? 'Sign Up with Email' : 'Log In with Email',
-        icon: 'mail',
-        onTap: () => setState(() => _emailForm = true),
-      ),
     ];
-  }
-
-  List<Widget> _email() {
-    final label = body(14, color: AppColors.nightSoft, weight: FontWeight.w600);
-    final input = body(16, color: AppColors.white);
     return [
-      Text('Email address', style: label),
-      const SizedBox(height: 6),
-      TextField(
-        keyboardType: TextInputType.emailAddress,
-        textInputAction: TextInputAction.next,
-        autocorrect: false,
-        style: input,
-        cursorColor: AppColors.nightLink,
-        decoration: _field('name@example.com'),
+      for (var i = 0; i < buttons.length; i++) ...[if (i > 0) const SizedBox(height: 10), buttons[i]],
+      if (_busy) const Padding(padding: EdgeInsets.only(top: 14), child: Center(child: CircularProgressIndicator(strokeWidth: 2.5))),
+      if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: body(14, color: const Color(0xFFFFB4A8)))),
+      const SizedBox(height: 14),
+      Text(
+        'We only receive your name and e-mail from Apple or Google. Personal data of your orders is deleted after ${Shop.privacyWeeks} weeks, '
+        'and you can delete your account at any time in the app.',
+        style: body(13, color: AppColors.nightSoft),
       ),
-      const SizedBox(height: 12),
-      Text('Password', style: label),
-      const SizedBox(height: 6),
-      TextField(
-        obscureText: !_showPassword,
-        style: input,
-        cursorColor: AppColors.nightLink,
-        decoration: _field(
-          'Your password',
-          suffix: Pressable(
-            onTap: () => setState(() => _showPassword = !_showPassword),
-            label: _showPassword ? 'Hide password' : 'Show password',
-            child: const SizedBox(width: 48, height: 48, child: Center(child: AppIcon('eye', size: 20, color: AppColors.nightSoft))),
-          ),
-        ),
-      ),
-      if (!_signUp)
-        Align(
-          alignment: Alignment.centerRight,
-          child: Pressable(
-            onTap: () {},
-            child: SizedBox(
-              height: 44,
-              child: Center(child: Text('Forgot Password?', style: body(15, color: AppColors.nightLink, weight: FontWeight.w600))),
-            ),
-          ),
-        )
-      else
-        const SizedBox(height: 16),
-      PrimaryButton(label: _signUp ? 'Create Account' : 'Log In', color: AppColors.nightGreen, onTap: _finish),
-      Pressable(
-        onTap: () => setState(() => _emailForm = false),
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const AppIcon('arrow_left', size: 16, color: AppColors.nightSoft),
-              const SizedBox(width: 6),
-              Text('All Sign-In Options', style: body(15, color: AppColors.nightSoft, weight: FontWeight.w600)),
-            ],
-          ),
-        ),
-      ),
+      const SizedBox(height: 8),
     ];
   }
 
@@ -417,7 +411,7 @@ class _SignInSheetState extends State<SignInSheet> {
                 style: body(15, color: AppColors.nightSoft),
               ),
               const SizedBox(height: 18),
-              if (_emailForm) ..._email() else ..._options(),
+              ..._options(),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [

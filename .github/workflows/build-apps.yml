@@ -155,6 +155,8 @@ jobs:
       - name: Settings of the shop
         run: node ../../tools/shop.mjs apply "$SHOP"
       - run: flutter pub get
+      - name: App icon of the shop
+        run: if [ -f flutter_launcher_icons.yaml ]; then dart run flutter_launcher_icons -f flutter_launcher_icons.yaml; fi
       - name: Build the Android file
         # The download servers for build tools sometimes refuse requests for a
         # moment ("429 Too Many Requests"), so the build gets three tries.
@@ -199,6 +201,8 @@ jobs:
       - name: Settings of the shop
         run: node ../../tools/shop.mjs apply "$SHOP"
       - run: flutter pub get
+      - name: App icon of the shop
+        run: if [ -f flutter_launcher_icons.yaml ]; then dart run flutter_launcher_icons -f flutter_launcher_icons.yaml; fi
       - name: Compile for iPhone without signing
         run: flutter build ios --release --no-codesign --dart-define-from-file=shop.defines.json
 
