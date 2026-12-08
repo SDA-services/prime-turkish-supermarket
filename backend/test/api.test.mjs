@@ -89,6 +89,8 @@ r = await call('GET', '/v1/owner/products', { token: rider });
 check('a rider cannot open the dashboard data', r.status === 401, r);
 r = await call('PATCH', '/v1/staff/me', { token: rider, body: { online: true } });
 check('rider goes online', r.status === 200 && r.data.staff.online === true, r);
+r = await call('POST', '/v1/staff/push', { token: rider, body: { token: 'phone-of-rashid', platform: 'ios' } });
+check('the team app registers the phone for push messages', r.status === 200, r);
 
 // ---- customer accounts: Sign in with Apple / Google ----
 const MOCK = 'http://127.0.0.1:12111';
@@ -118,6 +120,16 @@ check('an Apple token with the wrong nonce is refused', r.status === 401, r);
 r = await call('POST', '/v1/auth/demo', { body: { name: 'Omar H.' } });
 check('demo login works where it is switched on', r.status === 200 && r.data.token, r);
 const shopper = r.data.token;
+r = await call('POST', '/v1/me/push', { token: shopper, body: { token: 'phone-of-omar', platform: 'android' } });
+check('the customer app registers the phone for push messages', r.status === 200, r);
+await call('POST', '/v1/me/push', { token: shopper, body: { token: 'gone-phone', platform: 'ios' } });
+r = await call('POST', '/v1/me/push', { token: shopper, body: { token: '' } });
+check('an empty push address is refused', r.status === 400, r);
+/** Push messages the fake Firebase received for a phone (they are sent just after the answer). */
+const pushesTo = async (device) => {
+  await new Promise((done) => setTimeout(done, 700));
+  return (await (await fetch(`${MOCK}/test/pushes`)).json()).pushes.filter((p) => p.token === device);
+};
 
 // ---- customer orders ----
 const milkBefore = await stockOf(owner, 'milk');
@@ -127,6 +139,8 @@ const address = { line: 'Sadaf 6, Apt 803', area: 'JBR', lat: 25.0772, lng: 55.1
 r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, note: 'Leave it at the reception.', items: cart } });
 check('customer places an order, prices come from the server', r.status === 201 && r.data.order.total === 4525 && r.data.order.deliveryFee === 0 && r.data.trackingToken, r);
 const order = r.data.order;
+let pushes = await pushesTo('phone-of-rashid');
+check('riders who are online get a push for the new order', pushes.some((p) => p.data.kind === 'new_order' && p.data.orderId === String(order.id) && p.notification.body.startsWith(order.code)), pushes);
 const tracking = r.data.trackingToken;
 check('the order has a code and no phone number in the customer view', /^BQ-\d+$/.test(order.code) && order.customer.phone === undefined, order);
 check('stock went down by the ordered quantity', (await stockOf(owner, 'milk')) === milkBefore - 2);
@@ -154,18 +168,27 @@ check('a second rider cannot take the same order', r.status === 409, r);
 r = await call('POST', `/v1/staff/orders/${order.id}/packed`, { token: rider });
 check('packing cannot be finished with open items', r.status === 409, r);
 
-await call('POST', `/v1/staff/orders/${order.id}/items/milk`, { token: rider, body: { action: 'packed' } });
+r = await call('POST', `/v1/staff/orders/${order.id}/items/milk`, { token: rider, body: { action: 'quantity', quantity: 3 } });
+check('more than ordered cannot be packed', r.status === 400 && r.data.error.code === 'bad_quantity', r);
+r = await call('POST', `/v1/staff/orders/${order.id}/items/milk`, { token: rider, body: { action: 'quantity', quantity: 1.5 } });
+check('less than ordered is packed and only that is billed (1.5 of 2)', r.status === 200 && r.data.order.total === 4238
+  && r.data.order.items.find((i) => i.productId === 'milk').packedQuantity === 1.5 && r.data.order.items.find((i) => i.productId === 'milk').state === 'packed', r.data.order);
 await call('POST', `/v1/staff/orders/${order.id}/items/eggs`, { token: rider, body: { action: 'packed' } });
 r = await call('POST', `/v1/staff/orders/${order.id}/items/juice`, { token: rider, body: { action: 'replace', replacementId: 'applejuice' } });
-check('a missing item is replaced, the cheaper price counts', r.status === 200 && r.data.order.total === 4375, r);
+check('a missing item is replaced, the cheaper price counts', r.status === 200 && r.data.order.total === 4088, r);
 r = await call('POST', `/v1/staff/orders/${order.id}/items/loaf`, { token: rider, body: { action: 'remove' } });
-check('a missing item is removed and the sum drops', r.status === 200 && r.data.order.total === 3425, r);
+check('a missing item is removed and the sum drops', r.status === 200 && r.data.order.total === 3138, r);
+r = await call('GET', `/v1/orders/${order.id}/messages`, { tracking });
+check('the customer is told what was packed and that they pay only that', r.data.messages.some((m) => m.text.includes('only 1.5 instead of 2') && m.text.includes('You only pay for 1.5'))
+  && r.data.messages.some((m) => m.text.includes('not charged')), r.data.messages);
 r = await call('POST', `/v1/staff/orders/${order.id}/packed`, { token: rider });
 check('order is packed', r.status === 200 && r.data.order.status === 'ready', r);
 r = await call('POST', `/v1/staff/orders/${order.id}/arrive`, { token: rider });
 check('steps cannot be skipped', r.status === 409, r);
 r = await call('POST', `/v1/staff/orders/${order.id}/start`, { token: rider });
 check('delivery starts', r.status === 200 && r.data.order.status === 'onway', r);
+pushes = await pushesTo('phone-of-omar');
+check('the customer gets push messages: confirmed, what was packed, on the way', ['confirmed', 'only 1.5', 'on the way'].every((t) => pushes.some((p) => p.notification.body.includes(t))) && pushes[0].project === 'test-shop', pushes.map((p) => p.notification.body));
 
 r = await call('POST', '/v1/staff/location', { token: rider, body: { lat: 25.08, lng: 55.14 } });
 check('rider sends the location', r.status === 200 && r.data.stored === true, r);
@@ -178,6 +201,8 @@ check('no location when the rider stops sharing', r.data.rider.location === null
 // ---- chat ----
 r = await call('POST', `/v1/orders/${order.id}/messages`, { tracking, body: { text: 'Please ring the bell at the side entrance.' } });
 check('customer writes to the rider', r.status === 201, r);
+pushes = await pushesTo('phone-of-rashid');
+check('the rider gets the customer message as a push', pushes.some((p) => p.data.kind === 'chat' && p.notification.body.includes('side entrance')), pushes.map((p) => p.notification));
 r = await call('POST', `/v1/staff/chats/${order.id}`, { token: rider, body: { text: 'Sure, I will use the side entrance.' } });
 check('rider answers', r.status === 201 && r.data.messages.at(-1).from === 'staff' && r.data.messages.some((m) => m.from === 'customer'), r);
 r = await call('GET', `/v1/staff/chats/${order.id}`, { token: other });
@@ -191,9 +216,31 @@ check('delivery is completed', r.status === 200 && r.data.order.status === 'deli
 r = await call('POST', `/v1/staff/orders/${order.id}/feedback`, { token: rider, body: { tags: ['Address hard to find'] } });
 check('rider gives feedback', r.status === 200 && r.data.order.feedback === 'Address hard to find', r);
 
+// ---- invoices ----
+r = await call('GET', `/v1/orders/${order.id}/invoices`, { tracking });
+const invoice = r.data.invoices?.[0];
+check('after delivery the customer gets a tax invoice for what was charged', r.status === 200 && r.data.invoices.length === 1 && invoice.title === 'Tax Invoice'
+  && /^INV-\d{4}-000001$/.test(invoice.number) && invoice.total === 3138 && invoice.vat === 149 && invoice.net === 2989 && invoice.vatRate === 5
+  && invoice.seller.trn === '100123456700003' && invoice.seller.name === 'Baqala Marina Trading LLC' && invoice.orderCode === order.code, invoice);
+check('the invoice lists what was packed: 1.5 milk, the replacement, no removed item', invoice.lines.some((l) => l.name === 'Fresh Milk' && l.quantity === 1.5 && l.amount === 863)
+  && invoice.lines.some((l) => l.name === 'Apple Juice' && l.unitPrice === 950) && !invoice.lines.some((l) => l.name === 'Farmhouse Loaf'), invoice.lines);
+check('the invoice holds no personal data', !/Omar|Sadaf|9715/.test(JSON.stringify(invoice)), invoice);
+r = await call('GET', `/v1/orders/${order.id}/invoices`, { token: googleCustomer.token });
+check('nobody else can open the invoice', r.status === 404, r);
+pushes = await pushesTo('phone-of-omar');
+check('the customer is told that the invoice is in the app', pushes.some((p) => p.data.kind === 'delivered' && p.notification.body.includes('invoice')), pushes.map((p) => p.notification.body));
+r = await call('GET', '/v1/owner/invoices', { token: owner });
+check('the store lists the invoices of the month', r.status === 200 && r.data.invoices.length === 1 && r.data.invoices[0].number === invoice.number, r.data);
+const csv = await fetch(`${API}/v1/owner/invoices/export`, { headers: { authorization: `Bearer ${owner}` } });
+const csvText = await csv.text();
+check('the invoices download as a CSV file for the bookkeeping', csv.status === 200 && csv.headers.get('content-type').startsWith('text/csv')
+  && csvText.includes('Number,Type,Date,Order') && csvText.includes(`${invoice.number},Tax Invoice`) && csvText.includes('29.89,1.49,31.38'), csvText);
+r = await call('GET', '/v1/owner/invoices?from=2026-13-01', { token: owner });
+check('a wrong date is refused', r.status === 400, r);
+
 // ---- owner: figures, cancel, accounts ----
 r = await call('GET', '/v1/owner/kpis?range=today', { token: owner });
-check('figures add up', r.status === 200 && r.data.orders === 2 && r.data.delivered === 1 && r.data.revenue === 3425 && r.data.openNow.new === 1, r);
+check('figures add up', r.status === 200 && r.data.orders === 2 && r.data.delivered === 1 && r.data.revenue === 3138 && r.data.openNow.new === 1, r);
 const waterBefore = await stockOf(owner, 'water');
 r = await call('POST', `/v1/owner/orders/${small.id}/cancel`, { token: owner, body: { reason: 'Test' } });
 check('owner cancels an order', r.status === 200 && r.data.order.status === 'cancelled', r);
@@ -206,6 +253,46 @@ r = await call('GET', '/v1/catalog');
 check('customers see the new product', r.data.products.some((p) => p.id === 'lokum') && r.data.categories.length === 7, r.data.categories);
 r = await call('PATCH', '/v1/owner/products/water', { token: owner, body: { stock: 3, reorderLevel: 10 } });
 check('owner changes the stock', r.status === 200 && r.data.product.stock === 3 && r.data.product.level === 'low', r);
+
+// ---- products from Excel, pictures ----
+r = await call('POST', '/v1/owner/products/import', { token: owner, body: { rows: [
+  { line: 2, name: 'Bananas', category: 'Fruit Corner', unit: '1 kg', price: 650 },
+  { line: 3, name: '' },
+  { line: 4, id: 'milk', price: -5 },
+] } });
+check('an Excel import with mistakes saves nothing and names the lines', r.status === 200 && r.data.saved === false && r.data.errors.map((e) => e.line).join() === '3,4', r.data);
+r = await call('POST', '/v1/owner/products/import', { token: owner, body: { dryRun: true, rows: [{ line: 2, id: 'BAN-EC', name: 'Bananas Ecuador', category: 'Fruit Corner', unit: '1 kg', price: 650, stock: 40 }] } });
+check('a trial run shows what would happen', r.data.saved === false && r.data.created === 1 && r.data.newCategories[0] === 'Fruit Corner', r.data);
+r = await call('POST', '/v1/owner/products/import', { token: owner, body: { rows: [
+  { line: 2, id: 'BAN-EC', name: 'Bananas Ecuador', category: 'Fruit Corner', unit: '1 kg', price: 650, stock: 40 },
+  { line: 3, id: 'water', stock: 25, visible: true },
+  { line: 4, name: 'Dates Medjool', category: 'fruit corner', unit: '500 g', price: 2400, oldPrice: 2900, stock: 12 },
+] } });
+check('the Excel import adds new products and categories and updates existing ones', r.data.saved === true && r.data.created === 2 && r.data.updated === 1, r.data);
+r = await call('GET', '/v1/owner/products', { token: owner });
+check('imported products are in the shop', r.data.products.some((p) => p.id === 'ban-ec' && p.price === 650 && p.categoryId === 'fruit-corner')
+  && r.data.products.find((p) => p.id === 'water').stock === 25 && r.data.products.some((p) => p.id === 'dates-medjool' && p.oldPrice === 2900), r.data.products.slice(-3));
+r = await call('POST', '/v1/owner/products/import', { token: owner, body: { rows: [{ line: 2, id: 'a', name: 'A' }, { line: 3, id: 'a', name: 'B' }] } });
+check('the same id twice in one file is refused', r.data.errors.some((e) => e.line === 3 && e.message.includes('twice')), r.data);
+
+const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.from([30, 0, 0, 0]), Buffer.from('WEBPVP8 '), Buffer.alloc(22, 7)]);
+const upload = (id, data, type) => fetch(`${API}/v1/owner/products/${id}/image`, { method: 'POST', headers: { authorization: `Bearer ${owner}`, 'content-type': type }, body: data });
+let up = await upload('ban-ec', Buffer.from('hello'), 'image/png');
+check('a file that is not a picture is refused', up.status === 415);
+up = await upload('ban-ec', webp, 'image/webp');
+const pictured = (await up.json()).product;
+check('owner uploads a product picture in the dashboard', up.status === 200 && /^\/v1\/images\/p-ban-ec-[0-9a-f]{12}\.webp$/.test(pictured.imageUrl), pictured);
+let pic = await fetch(API + pictured.imageUrl);
+check('the apps load the picture from the server, cached for long', pic.status === 200 && pic.headers.get('content-type') === 'image/webp'
+  && pic.headers.get('cache-control').includes('immutable') && Buffer.from(await pic.arrayBuffer()).equals(webp));
+up = await upload('ban-ec', webp, 'image/webp');
+const second = (await up.json()).product;
+pic = await fetch(API + pictured.imageUrl);
+check('a new picture replaces the old one', second.imageUrl !== pictured.imageUrl && pic.status === 404);
+r = await call('DELETE', '/v1/owner/products/ban-ec/image', { token: owner });
+check('owner removes the picture', r.status === 200 && r.data.product.imageUrl === null && (await fetch(API + second.imageUrl)).status === 404, r);
+r = await call('GET', '/v1/config');
+check('the server says what it has switched on', r.data.shop.features.images === true && r.data.shop.features.push === true && r.data.shop.invoice.vatRegistered === true, r.data.shop);
 r = await call('PATCH', '/v1/owner/store', { token: owner, body: { open: false } });
 r = await call('POST', '/v1/orders', { token: shopper, body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
 check('no orders while the store is closed', r.status === 409 && r.data.error.code === 'store_closed', r);
@@ -230,9 +317,11 @@ check('nobody else can open it', r.status === 404, r);
 r = await call('POST', '/v1/owner/privacy/run', { token: owner, body: { weeks: 0 } });
 check('personal data of finished orders is deleted', r.status === 200 && r.data.removed === 2, r);
 r = await call('GET', `/v1/owner/orders/${order.id}`, { token: owner });
-check('the dashboard no longer shows name, phone, address or chat', r.data.order.privacyRemoved && r.data.order.customer.name === '' && r.data.order.customer.phone === '' && r.data.order.address === '' && r.data.order.location === null && r.data.messages.length === 0 && r.data.order.total === 3425, r.data);
+check('the dashboard no longer shows name, phone, address or chat', r.data.order.privacyRemoved && r.data.order.customer.name === '' && r.data.order.customer.phone === '' && r.data.order.address === '' && r.data.order.location === null && r.data.messages.length === 0 && r.data.order.total === 3138, r.data);
 r = await call('GET', '/v1/me', { token: shopper });
 check('the customer can still sign in and keeps their account', r.status === 200 && r.data.customer.name === 'Omar H.', r);
+r = await call('GET', `/v1/owner/orders/${order.id}`, { token: owner });
+check('the invoice stays for the bookkeeping after personal data was deleted', r.data.invoices[0].total === 3138 && r.data.invoices[0].number === invoice.number, r.data.invoices);
 r = await call('GET', '/v1/owner/privacy', { token: owner });
 check('the dashboard shows the time limit', r.status === 200 && r.data.retentionWeeks === 8 && r.data.ordersAnonymous === 2, r);
 

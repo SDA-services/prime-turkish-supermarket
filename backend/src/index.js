@@ -7,8 +7,9 @@
 //   /v1/owner/...                 the store owner (dashboard), after login
 //
 // One server serves one shop; its settings come from shops/<id>/shop.json
-// (see shop.js). Payments run through Stripe (see payments.js). Not in here yet: push
-// messages, calls, live updates without polling. See backend/README.md.
+// (see shop.js). Payments run through Stripe (see payments.js), push messages
+// through Firebase (push.js), invoices in invoices.js, product pictures in the
+// picture store IMAGES (Cloudflare R2). See backend/README.md.
 
 import {
   HttpError, checkLogin, coordinate, createSession, hashPassword, integer, json, now,
@@ -22,6 +23,8 @@ import { dayStart, distanceKm, localModifier, money, publicShop, shopOf } from '
 import { appleRefreshToken, appleRevoke, verifyIdToken } from './identity.js';
 import { lookupHash, seal, unseal } from './vault.js';
 import { totpCheck, totpSecret, totpUri } from './totp.js';
+import { billedLines, issueCreditNote, issueInvoice, orderInvoices, shapeInvoice } from './invoices.js';
+import { registerDevice, sendPush } from './push.js';
 
 const ACTIVE = ['packing', 'ready', 'onway', 'arrived'];
 const WORKABLE_SQL = WORKABLE.map((status) => `'${status}'`).join(', ');
@@ -167,6 +170,8 @@ async function shapeOrder(env, order, items, { forCustomer = false } = {}) {
       unit: item.unit,
       price: item.price,
       quantity: item.quantity,
+      // What was really packed when less was there (1.3 of 2 kg); null: as ordered.
+      packedQuantity: item.packed_quantity,
       state: item.state,
       replacement: item.replacement_id
         ? { productId: item.replacement_id, name: item.replacement_name, unit: item.replacement_unit, price: item.replacement_price }
@@ -180,12 +185,9 @@ async function shapeOrder(env, order, items, { forCustomer = false } = {}) {
 async function recalculate(db, orderId) {
   const store = await getStore(db);
   const items = await getItems(db, orderId);
-  const subtotal = items.reduce((sum, item) => {
-    if (item.state === 'removed') return sum;
-    // A replacement never costs the customer more than what they ordered.
-    const price = item.state === 'replaced' ? Math.min(item.price, item.replacement_price) : item.price;
-    return sum + price * item.quantity;
-  }, 0);
+  // Removed items cost nothing, a replacement never more than what was
+  // ordered, a short amount (1.3 of 2 kg) only what was packed.
+  const subtotal = billedLines(items).reduce((sum, line) => sum + line.amount, 0);
   const fee = subtotal >= store.free_delivery_from ? 0 : store.delivery_fee;
   await db.prepare('UPDATE orders SET subtotal = ?, delivery_fee = ?, total = ? WHERE id = ?').bind(subtotal, fee, subtotal + fee, orderId).run();
 }
@@ -200,6 +202,30 @@ function restockStatements(db, items) {
         .prepare('UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?')
         .bind(item.quantity, time, item.state === 'replaced' ? item.replacement_id : item.product_id),
     );
+}
+
+/** Runs a job after the answer was sent (push messages must never slow down or break a request). */
+function later(ctx, job) {
+  if (ctx?.waitUntil) ctx.waitUntil(job);
+  return job;
+}
+
+/** Push message to the customer of an order (only customers with an account and the app). */
+const tellCustomer = (env, db, ctx, order, body, data = {}) =>
+  order.customer_id
+    ? later(ctx, sendPush(env, db, 'customer', [order.customer_id], { title: shopOf(env).name, body, data: { orderId: order.id, ...data } }))
+    : null;
+
+/** Push message to team members. */
+const tellStaff = (env, db, ctx, ids, title, body, data = {}) => later(ctx, sendPush(env, db, 'staff', ids, { title, body, data }));
+
+/** A paid (or test) order is ready to be taken: its rider, or every team member who is online, gets a push. */
+async function announceOrder(env, db, ctx, order) {
+  if (order.status !== 'new' || !WORKABLE.includes(order.payment_status)) return;
+  const ids = order.staff_id
+    ? [order.staff_id]
+    : (await all(db.prepare('SELECT id FROM staff WHERE active = 1 AND online = 1'))).map((row) => row.id);
+  tellStaff(env, db, ctx, ids, 'New order', `${order.code} · ${money(shopOf(env), order.total)}`, { orderId: order.id, kind: 'new_order' });
 }
 
 /** A chat message as a prepared statement; the text is stored encrypted. */
@@ -329,7 +355,7 @@ route('GET', '/v1/catalog', null, async ({ db }) => {
   });
 });
 
-route('POST', '/v1/orders', 'customer', async ({ db, env, request, body, customer }) => {
+route('POST', '/v1/orders', 'customer', async ({ db, env, ctx, request, body, customer }) => {
   await limit(db, request, 'order', 10);
   const input = await body();
   // Name and phone from the order, or from the customer's account.
@@ -424,6 +450,7 @@ route('POST', '/v1/orders', 'customer', async ({ db, env, request, body, custome
       throw error;
     }
   }
+  else await announceOrder(env, db, ctx, order);
   // The token is shown once. The app keeps it to follow the order.
   return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }), trackingToken: token, payment }, 201);
 });
@@ -456,9 +483,12 @@ route('GET', '/v1/orders/:id', null, async ({ env, db, params, request, url }) =
 });
 
 /** The app reports that the payment sheet finished. The server asks Stripe what really happened. */
-route('POST', '/v1/orders/:id/payment', null, async ({ db, env, params, request, url }) => {
+route('POST', '/v1/orders/:id/payment', null, async ({ db, env, ctx, params, request, url }) => {
   let order = await trackedOrder(db, params.id, request, url);
-  if (paymentsOn(env) && order.payment_status === PAYMENT.pending) order = await syncPayment(env, db, order);
+  if (paymentsOn(env) && order.payment_status === PAYMENT.pending) {
+    order = await syncPayment(env, db, order);
+    await announceOrder(env, db, ctx, order);
+  }
   return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }) });
 });
 
@@ -473,15 +503,22 @@ route('POST', '/v1/orders/:id/abandon', null, async ({ db, env, params, request,
   return json({ order: await shapeOrder(env, order, await getItems(db, order.id), { forCustomer: true }) });
 });
 
+/** Invoices of an order (after delivery) and credit notes. */
+route('GET', '/v1/orders/:id/invoices', null, async ({ env, db, params, request, url }) => {
+  const order = await trackedOrder(db, params.id, request, url);
+  return json({ invoices: await orderInvoices(db, shopOf(env), order.id) });
+});
+
 route('GET', '/v1/orders/:id/messages', null, async ({ env, db, params, request, url }) => {
   const order = await trackedOrder(db, params.id, request, url);
   return json({ messages: await getMessages(env, db, `order:${order.id}`) });
 });
 
-route('POST', '/v1/orders/:id/messages', null, async ({ env, db, params, request, url, body }) => {
+route('POST', '/v1/orders/:id/messages', null, async ({ env, db, ctx, params, request, url, body }) => {
   const order = await trackedOrder(db, params.id, request, url);
   const message = text((await body()).text, 'text', { max: 1000 });
   await (await addMessage(env, db, `order:${order.id}`, 'customer', message)).run();
+  if (order.staff_id) tellStaff(env, db, ctx, [order.staff_id], `Customer · ${order.code}`, message.slice(0, 200), { orderId: order.id, kind: 'chat' });
   return json({ messages: await getMessages(env, db, `order:${order.id}`) }, 201);
 });
 
@@ -592,10 +629,26 @@ route('GET', '/v1/me/orders', 'customer', async ({ db, env, customer }) => {
   return json({ orders: await Promise.all(orders.map(async (o) => shapeOrder(env, o, await getItems(db, o.id), { forCustomer: true }))) });
 });
 
-route('POST', '/v1/me/logout', 'customer', async ({ db, session }) => {
-  await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash).run();
+route('POST', '/v1/me/logout', 'customer', async ({ db, session, body }) => {
+  const pushToken = text((await body()).pushToken, 'pushToken', { max: 4096, required: false });
+  await db.batch([
+    db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash),
+    // This phone gets no more push messages for this account.
+    db.prepare(`DELETE FROM push_devices WHERE token = ? AND role = 'customer'`).bind(pushToken),
+  ]);
   return json({ ok: true });
 });
+
+/** The app registers the phone for push messages (Firebase token). */
+const pushRegistration = (role) => async ({ db, session, body }) => {
+  const input = await body();
+  const token = text(input.token, 'token', { max: 4096 });
+  const platform = ['android', 'ios'].includes(input.platform) ? input.platform : '';
+  await registerDevice(db, role, session.id, token, platform);
+  return json({ ok: true });
+};
+route('POST', '/v1/me/push', 'customer', pushRegistration('customer'));
+route('POST', '/v1/staff/push', 'staff', pushRegistration('staff'));
 
 /**
  * The customer deletes the account: the account, its logins and all personal
@@ -614,6 +667,7 @@ route('DELETE', '/v1/me', 'customer', async ({ db, env, customer }) => {
   if (customer.provider === 'apple' && customer.provider_token) await appleRevoke(env, await unseal(env, customer.provider_token));
   await db.batch([
     db.prepare(`DELETE FROM sessions WHERE role = 'customer' AND subject_id = ?`).bind(customer.id),
+    db.prepare(`DELETE FROM push_devices WHERE role = 'customer' AND subject_id = ?`).bind(customer.id),
     db.prepare('UPDATE orders SET customer_id = NULL WHERE customer_id = ?').bind(customer.id),
     db.prepare('DELETE FROM customers WHERE id = ?').bind(customer.id),
   ]);
@@ -633,9 +687,11 @@ route('POST', '/v1/staff/login', null, async ({ db, request, body }) => {
   return json({ ...(await createSession(db, 'staff', row.id)), staff: staffProfile(row) });
 });
 
-route('POST', '/v1/staff/logout', 'staff', async ({ db, session }) => {
+route('POST', '/v1/staff/logout', 'staff', async ({ db, session, body }) => {
+  const pushToken = text((await body()).pushToken, 'pushToken', { max: 4096, required: false });
   await db.batch([
     db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(session.tokenHash),
+    db.prepare(`DELETE FROM push_devices WHERE token = ? AND role = 'staff'`).bind(pushToken),
     db.prepare('UPDATE staff SET online = 0 WHERE id = ?').bind(session.id),
   ]);
   return json({ ok: true });
@@ -693,7 +749,7 @@ route('GET', '/v1/staff/orders/:id', 'staff', async ({ env, db, session, params 
   return json({ order: await shapeOrder(env, order, await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ env, db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ env, db, ctx, session, params }) => {
   const order = await getOrder(db, params.id);
   // Whoever confirms first gets the order.
   const result = await db
@@ -705,6 +761,7 @@ route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ env, db, session
     .run();
   if (!result.meta.changes) throw new HttpError(409, 'taken', 'Someone else already took this order.');
   await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your order was confirmed and is being packed.')).run();
+  tellCustomer(env, db, ctx, order, 'Your order was confirmed and is being packed.');
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
@@ -720,8 +777,12 @@ route('POST', '/v1/staff/orders/:id/decline', 'staff', async ({ env, db, session
   return json({ ok: true });
 });
 
-/** While packing: tick an item, untick it, replace it or take it off the order. */
-route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ env, db, session, params, body }) => {
+/**
+ * While packing: tick an item, untick it, pack less than ordered (1.3 of
+ * 2 kg), replace it or take it off the order. The customer pays only what is
+ * packed: the card is charged when packing is finished.
+ */
+route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ env, db, ctx, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   if (order.status !== 'packing') throw new HttpError(409, 'wrong_status', 'Items can only be changed while packing.');
   const input = await body();
@@ -731,15 +792,33 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ env, db
   const setState = (state) => db.prepare('UPDATE order_items SET state = ? WHERE order_id = ? AND product_id = ?').bind(state, order.id, item.product_id);
   const time = now();
 
+  let note = null;
   if (input.action === 'packed' || input.action === 'unpacked') {
     if (done) throw new HttpError(409, 'already_handled', 'This item was already replaced or removed.');
-    await setState(input.action === 'packed' ? 'packed' : 'open').run();
+    await db
+      .prepare('UPDATE order_items SET state = ?, packed_quantity = NULL WHERE order_id = ? AND product_id = ?')
+      .bind(input.action === 'packed' ? 'packed' : 'open', order.id, item.product_id)
+      .run();
+  } else if (input.action === 'quantity') {
+    if (done) throw new HttpError(409, 'already_handled', 'This item was already replaced or removed.');
+    const amount = Number(input.quantity);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > item.quantity) {
+      throw new HttpError(400, 'bad_quantity', `The packed amount must be more than 0 and at most ${item.quantity}.`);
+    }
+    const packed = Math.round(amount * 1000) / 1000;
+    const short = packed < item.quantity ? packed : null;
+    note = short == null ? null : `${item.name}: only ${short} instead of ${item.quantity} (${item.unit}) was there. You only pay for ${short}.`;
+    await db.batch([
+      db.prepare(`UPDATE order_items SET state = 'packed', packed_quantity = ? WHERE order_id = ? AND product_id = ?`).bind(short, order.id, item.product_id),
+      ...(note ? [await addMessage(env, db, `order:${order.id}`, 'staff', note)] : []),
+    ]);
   } else if (input.action === 'remove') {
     if (done) throw new HttpError(409, 'already_handled', 'This item was already replaced or removed.');
+    note = `${item.name} is out of stock. I took it off your order; you are not charged for it.`;
     await db.batch([
       setState('removed'),
       // The reserved pieces are not on the shelf, so nothing goes back into stock.
-      await addMessage(env, db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I removed it and you get the money back.`),
+      await addMessage(env, db, `order:${order.id}`, 'staff', note),
     ]);
   } else if (input.action === 'replace') {
     if (done) throw new HttpError(409, 'already_handled', 'This item was already replaced or removed.');
@@ -757,14 +836,16 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ env, db
           .bind(replacement.id, replacement.name, replacement.unit, replacement.price, order.id, item.product_id),
         await addMessage(env, db, `order:${order.id}`, 'staff', `${item.name} is out of stock. I packed ${replacement.name} instead. Tell me if that is not okay.`),
       ]);
+      note = `${item.name} is out of stock. ${replacement.name} was packed instead.`;
     } catch (error) {
       if (String(error?.message || error).includes('CHECK')) throw new HttpError(409, 'out_of_stock', 'The replacement is out of stock too.');
       throw error;
     }
   } else {
-    throw new HttpError(400, 'bad_action', '"action" must be packed, unpacked, replace or remove.');
+    throw new HttpError(400, 'bad_action', '"action" must be packed, unpacked, quantity, replace or remove.');
   }
   await recalculate(db, order.id);
+  if (note) tellCustomer(env, db, ctx, order, note);
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
@@ -779,26 +860,32 @@ route('POST', '/v1/staff/orders/:id/packed', 'staff', async ({ db, env, session,
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/start', 'staff', async ({ env, db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/start', 'staff', async ({ env, db, ctx, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   await advance(db, order, session.id, ['ready'], 'onway', { started_at: now() });
   await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your order is on the way.')).run();
+  tellCustomer(env, db, ctx, order, 'Your order is on the way.');
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/arrive', 'staff', async ({ env, db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/arrive', 'staff', async ({ env, db, ctx, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   await advance(db, order, session.id, ['onway'], 'arrived', { arrived_at: now() });
   await (await addMessage(env, db, `order:${order.id}`, 'system', 'Your rider has arrived.')).run();
+  tellCustomer(env, db, ctx, order, 'Your rider has arrived.');
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/complete', 'staff', async ({ env, db, session, params, body }) => {
+route('POST', '/v1/staff/orders/:id/complete', 'staff', async ({ env, db, ctx, session, params, body }) => {
   const order = await ownOrder(db, params.id, session.id);
   const input = await body();
   const handover = text(input.handover, 'handover', { max: 80 });
   const note = text(input.note, 'note', { max: 300, required: false });
-  await advance(db, order, session.id, ['arrived'], 'delivered', { handover: note ? `${handover} · ${note}` : handover, finished_at: now() });
+  const time = now();
+  await advance(db, order, session.id, ['arrived'], 'delivered', { handover: note ? `${handover} · ${note}` : handover, finished_at: time });
+  // The invoice: what was really packed and charged.
+  await issueInvoice(db, shopOf(env), await getOrder(db, order.id), await getItems(db, order.id), time);
+  tellCustomer(env, db, ctx, order, 'Delivered. Enjoy! Your invoice is in the app.', { kind: 'delivered' });
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
@@ -850,9 +937,11 @@ async function staffThread(db, session, chat) {
 route('GET', '/v1/staff/chats/:chat', 'staff', async ({ env, db, session, params }) =>
   json({ messages: await getMessages(env, db, await staffThread(db, session, params.chat)) }));
 
-route('POST', '/v1/staff/chats/:chat', 'staff', async ({ env, db, session, params, body }) => {
+route('POST', '/v1/staff/chats/:chat', 'staff', async ({ env, db, ctx, session, params, body }) => {
   const thread = await staffThread(db, session, params.chat);
-  await (await addMessage(env, db, thread, 'staff', text((await body()).text, 'text', { max: 1000 }))).run();
+  const message = text((await body()).text, 'text', { max: 1000 });
+  await (await addMessage(env, db, thread, 'staff', message)).run();
+  if (thread.startsWith('order:')) tellCustomer(env, db, ctx, await getOrder(db, thread.slice(6)), message.slice(0, 200), { kind: 'chat' });
   return json({ messages: await getMessages(env, db, thread) }, 201);
 });
 
@@ -1004,6 +1093,7 @@ route('GET', '/v1/owner/orders/:id', 'owner', async ({ env, db, params }) => {
     order: await shapeOrder(env, order, await getItems(db, order.id)),
     messages: await getMessages(env, db, `order:${order.id}`),
     refunds: refunds.map((r) => ({ amount: r.amount, reason: r.reason, status: r.status, at: r.created_at })),
+    invoices: await orderInvoices(db, shopOf(env), order.id),
   });
 });
 
@@ -1015,7 +1105,7 @@ route('POST', '/v1/owner/orders/:id/payment/sync', 'owner', async ({ db, env, pa
 });
 
 /** Refund after the charge: all that is left, or a part. Amount in fils. */
-route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, body, session }) => {
+route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, ctx, params, body, session }) => {
   const input = await body();
   const order = await getOrder(db, params.id);
   const reason = text(input.reason, 'reason', { max: 200 });
@@ -1024,11 +1114,14 @@ route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, 
   if (amount <= 0) throw new HttpError(409, 'nothing_left', 'There is nothing left to refund.');
   await refundPayment(env, db, order, amount, reason);
   await (await addMessage(env, db, `order:${order.id}`, 'system', `The store refunded ${money(shopOf(env), amount)}. It reaches your card in 5 to 10 working days.`)).run();
+  // After delivery the invoice exists: the refund gets a credit note.
+  await issueCreditNote(db, shopOf(env), order, amount, reason, now());
+  tellCustomer(env, db, ctx, order, `The store refunded ${money(shopOf(env), amount)}.`);
   await audit(db, session, 'refund', params.id);
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ env, db, params, body, session }) => {
+route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ env, db, ctx, params, body, session }) => {
   const order = await getOrder(db, params.id);
   const staffId = (await body()).staffId;
   if (!['new', 'packing', 'ready'].includes(order.status)) throw new HttpError(409, 'wrong_status', 'The rider cannot be changed once the order is on the way.');
@@ -1042,14 +1135,16 @@ route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ env, db, params, 
       db.prepare('UPDATE orders SET staff_id = ? WHERE id = ?').bind(staff.id, order.id),
       db.prepare('DELETE FROM order_declines WHERE order_id = ? AND staff_id = ?').bind(order.id, staff.id),
     ]);
+    tellStaff(env, db, ctx, [staff.id], 'Order for you', `${order.code} was given to you by the store.`, { orderId: order.id, kind: 'assigned' });
   }
   await audit(db, session, 'rider_assigned', params.id);
   return json({ order: await shapeOrder(env, await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, env, params, body, session }) => {
+route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, env, ctx, params, body, session }) => {
   const reason = text((await body()).reason, 'reason', { max: 200, required: false }) || 'Cancelled by the store';
   const order = await cancelOrder(env, db, (await getOrder(db, params.id)).id, reason);
+  tellCustomer(env, db, ctx, order, 'The store cancelled your order. You will not be charged.');
   await audit(db, session, 'order_cancelled', params.id);
   return json({ order: await shapeOrder(env, order, await getItems(db, order.id)) });
 });
@@ -1096,7 +1191,10 @@ function productChanges(input) {
   if (input.stock != null) add('stock', integer(input.stock, 'stock', { max: 100_000 }));
   if (input.reorderLevel != null) add('reorder_level', integer(input.reorderLevel, 'reorderLevel', { max: 100_000 }));
   if (typeof input.visible === 'boolean') add('visible', bool(input.visible));
-  if ('imageUrl' in input) add('image_url', input.imageUrl == null ? null : text(input.imageUrl, 'imageUrl', { max: 500 }));
+  if ('imageUrl' in input) {
+    add('image_url', input.imageUrl == null ? null : text(input.imageUrl, 'imageUrl', { max: 500 }));
+    add('image_key', null);
+  }
   return { sets, values };
 }
 
@@ -1121,13 +1219,231 @@ route('POST', '/v1/owner/products', 'owner', async ({ db, body, session }) => {
   return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(id).first()) }, 201);
 });
 
-route('PATCH', '/v1/owner/products/:id', 'owner', async ({ db, params, body, session }) => {
-  const { sets, values } = productChanges(await body());
+route('PATCH', '/v1/owner/products/:id', 'owner', async ({ db, env, params, body, session }) => {
+  const input = await body();
+  const { sets, values } = productChanges(input);
+  // A picture address typed in by hand replaces an uploaded picture.
+  if ('imageUrl' in input) await dropImage(env, db, params.id);
   if (!sets.length) throw new HttpError(400, 'nothing_to_change', 'Nothing to change.');
   const result = await db.prepare(`UPDATE products SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...values, now(), params.id).run();
   if (!result.meta.changes) throw new HttpError(404, 'not_found', 'This product does not exist.');
   await audit(db, session, 'product_changed', params.id);
   return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(params.id).first()) });
+});
+
+// --------------------------------------------------------- product pictures
+// Pictures are uploaded in the dashboard (made smaller in the browser first)
+// and kept in the picture store IMAGES (Cloudflare R2). The apps load them
+// from /v1/images/<name>.
+
+const IMAGE_TYPES = { 'image/webp': 'webp', 'image/jpeg': 'jpg', 'image/png': 'png' };
+const IMAGE_NAME = /^p-[a-z0-9-]+-[0-9a-f]{12}\.(webp|jpg|png)$/;
+
+/** Checks the first bytes, so only real pictures are stored whatever the file claims to be. */
+function looksLike(bytes, ext) {
+  const b = new Uint8Array(bytes.slice(0, 12));
+  if (ext === 'jpg') return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (ext === 'png') return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  return String.fromCharCode(...b.slice(0, 4)) === 'RIFF' && String.fromCharCode(...b.slice(8, 12)) === 'WEBP';
+}
+
+async function dropImage(env, db, productId) {
+  const row = await db.prepare('SELECT image_key FROM products WHERE id = ?').bind(productId).first();
+  if (row?.image_key && env.IMAGES) await env.IMAGES.delete(row.image_key).catch(() => null);
+}
+
+route('POST', '/v1/owner/products/:id/image', 'owner', async ({ db, env, request, params, session }) => {
+  if (!env.IMAGES) throw new HttpError(503, 'images_off', 'The picture store is not set up for this shop yet.');
+  const product = await db.prepare('SELECT id, image_key FROM products WHERE id = ?').bind(params.id).first();
+  if (!product) throw new HttpError(404, 'not_found', 'This product does not exist.');
+  const type = (request.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const ext = IMAGE_TYPES[type];
+  if (!ext) throw new HttpError(415, 'bad_type', 'Send a WebP, JPEG or PNG picture.');
+  const data = await request.arrayBuffer();
+  if (!data.byteLength || data.byteLength > 2 * 1024 * 1024) throw new HttpError(413, 'too_large', 'The picture must be smaller than 2 MB.');
+  if (!looksLike(data, ext)) throw new HttpError(415, 'bad_type', 'This file is not a picture.');
+  const key = `p-${product.id}-${randomToken(6)}.${ext}`;
+  await env.IMAGES.put(key, data, { httpMetadata: { contentType: type } });
+  await db.prepare('UPDATE products SET image_key = ?, image_url = ?, updated_at = ? WHERE id = ?').bind(key, `/v1/images/${key}`, now(), product.id).run();
+  if (product.image_key) await env.IMAGES.delete(product.image_key).catch(() => null);
+  await audit(db, session, 'product_picture', product.id);
+  return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(product.id).first()) });
+});
+
+route('DELETE', '/v1/owner/products/:id/image', 'owner', async ({ db, env, params, session }) => {
+  await dropImage(env, db, params.id);
+  const result = await db.prepare('UPDATE products SET image_key = NULL, image_url = NULL, updated_at = ? WHERE id = ?').bind(now(), params.id).run();
+  if (!result.meta.changes) throw new HttpError(404, 'not_found', 'This product does not exist.');
+  await audit(db, session, 'product_picture_removed', params.id);
+  return json({ product: shapeProduct(await db.prepare('SELECT * FROM products WHERE id = ?').bind(params.id).first()) });
+});
+
+route('GET', '/v1/images/:name', null, async ({ env, params }) => {
+  const object = env.IMAGES && IMAGE_NAME.test(params.name) ? await env.IMAGES.get(params.name) : null;
+  if (!object) throw new HttpError(404, 'not_found', 'There is no such picture.');
+  return new Response(object.body, {
+    headers: {
+      'content-type': object.httpMetadata?.contentType || 'image/webp',
+      // A picture never changes under its name (a new upload gets a new name).
+      'cache-control': 'public, max-age=31536000, immutable',
+      'cross-origin-resource-policy': 'cross-origin',
+      etag: object.httpEtag,
+    },
+  });
+});
+
+// ------------------------------------------------------ products from Excel
+// The dashboard reads an Excel or CSV file and sends its rows here (at most
+// 1000 per call). Either every row is fine and all are saved together, or
+// nothing is saved and the answer lists the problems by line.
+
+const slug = (value) => String(value ?? '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+route('POST', '/v1/owner/products/import', 'owner', async ({ db, body, session }) => {
+  const input = await body(1024 * 1024);
+  if (!Array.isArray(input.rows) || !input.rows.length || input.rows.length > 1000) {
+    throw new HttpError(400, 'bad_rows', 'Send between 1 and 1000 rows.');
+  }
+  const products = new Map((await all(db.prepare('SELECT id FROM products'))).map((p) => [p.id, p]));
+  const categories = await all(db.prepare('SELECT id, name, sort FROM categories'));
+  const categoryOf = new Map();
+  for (const c of categories) {
+    categoryOf.set(c.id, c.id);
+    categoryOf.set(c.name.trim().toLowerCase(), c.id);
+  }
+  let sort = Math.max(0, ...categories.map((c) => c.sort));
+  const newCategories = [];
+  const errors = [];
+  const seen = new Set();
+  const statements = [];
+  let created = 0;
+  let updated = 0;
+  const time = now();
+
+  input.rows.forEach((row, index) => {
+    const line = Number.isInteger(row?.line) ? row.line : index + 2;
+    const problem = (message) => errors.push({ line, message });
+    if (!row || typeof row !== 'object') return problem('Empty row.');
+    const name = typeof row.name === 'string' ? row.name.trim() : '';
+    const id = slug(row.id || name);
+    if (!id) return problem('Needs an id or a name.');
+    if (seen.has(id)) return problem(`The id "${id}" appears twice in the file.`);
+    seen.add(id);
+    const isNew = !products.has(id);
+    const number = (field, max) => {
+      const value = row[field];
+      if (value == null || value === '') return undefined;
+      if (!Number.isInteger(value) || value < 0 || value > max) {
+        problem(`"${field}" must be a whole number from 0 to ${max}.`);
+        return null;
+      }
+      return value;
+    };
+    const price = number('price', 100_000_000);
+    const oldPrice = number('oldPrice', 100_000_000);
+    const stock = number('stock', 100_000);
+    if ([price, oldPrice, stock].includes(null)) return;
+    const unit = typeof row.unit === 'string' ? row.unit.trim() : '';
+    if (name.length > 80 || unit.length > 40) return problem('Name (80) or unit (40 characters) is too long.');
+    const imageUrl = typeof row.imageUrl === 'string' ? row.imageUrl.trim() : '';
+    if (imageUrl && (!/^https:\/\/\S+$/.test(imageUrl) || imageUrl.length > 500)) return problem('"imageUrl" must be an https:// address.');
+
+    let categoryId;
+    const category = typeof row.category === 'string' ? row.category.trim() : '';
+    if (category) {
+      categoryId = categoryOf.get(category.toLowerCase()) || categoryOf.get(slug(category));
+      if (!categoryId) {
+        categoryId = slug(category);
+        if (!categoryId || category.length > 40) return problem(`The category "${category}" is not a usable name.`);
+        sort += 1;
+        statements.push(db.prepare('INSERT INTO categories (id, name, short_name, sort) VALUES (?, ?, ?, ?)').bind(categoryId, category, category.slice(0, 16), sort));
+        categoryOf.set(category.toLowerCase(), categoryId);
+        categoryOf.set(categoryId, categoryId);
+        newCategories.push(category);
+      }
+    }
+    if (isNew) {
+      if (!name || !unit || price === undefined || !categoryId) return problem('A new product needs name, category, unit and price.');
+      statements.push(
+        db.prepare(
+          `INSERT INTO products (id, category_id, name, unit, price, old_price, stock, visible, image_url, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).bind(id, categoryId, name, unit, price, oldPrice ?? null, stock ?? 0, row.visible === false ? 0 : 1, imageUrl || null, time),
+      );
+      created += 1;
+    } else {
+      const sets = [];
+      const values = [];
+      const add = (column, value) => { sets.push(`${column} = ?`); values.push(value); };
+      if (name) add('name', name);
+      if (unit) add('unit', unit);
+      if (categoryId) add('category_id', categoryId);
+      if (price !== undefined) add('price', price);
+      if (oldPrice !== undefined) add('old_price', oldPrice);
+      if (stock !== undefined) add('stock', stock);
+      if (typeof row.visible === 'boolean') add('visible', bool(row.visible));
+      if (imageUrl) { add('image_url', imageUrl); add('image_key', null); }
+      if (!sets.length) return;
+      statements.push(db.prepare(`UPDATE products SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...values, time, id));
+      updated += 1;
+    }
+  });
+
+  const result = { created, updated, newCategories, errors, saved: false };
+  if (errors.length || input.dryRun === true || !statements.length) return json(result);
+  // One transaction: all rows or none.
+  await db.batch(statements);
+  await audit(db, session, 'products_imported', '', `${created} new, ${updated} changed`);
+  return json({ ...result, saved: true });
+});
+
+// ------------------------------------------------------------------ invoices
+
+/** "2026-12-09" (shop time) to a UTC time stamp; end of day when `end` is set. */
+function localDay(shop, value, field, end = false) {
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(value || '') ? Date.parse(`${value}T00:00:00Z`) : NaN;
+  if (Number.isNaN(parsed)) throw new HttpError(400, 'bad_date', `"${field}" must be a date like 2026-12-31.`);
+  const start = parsed - (shop.utcOffsetHours ?? 4) * 3_600_000;
+  return new Date(start + (end ? 86_400_000 : 0)).toISOString();
+}
+
+async function invoicesBetween(db, env, url, max) {
+  const shop = shopOf(env);
+  const to = url.searchParams.get('to') || new Date(Date.now() + (shop.utcOffsetHours ?? 4) * 3_600_000).toISOString().slice(0, 10);
+  const from = url.searchParams.get('from') || `${to.slice(0, 8)}01`;
+  const rows = await all(
+    db.prepare(
+      `SELECT invoices.*, orders.code AS order_code FROM invoices JOIN orders ON orders.id = invoices.order_id
+       WHERE issued_at >= ? AND issued_at < ? ORDER BY invoices.id DESC LIMIT ?`,
+    ).bind(localDay(shop, from, 'from'), localDay(shop, to, 'to', true), max),
+  );
+  return { from, to, invoices: rows.map((row) => shapeInvoice(row, shop)) };
+}
+
+route('GET', '/v1/owner/invoices', 'owner', async ({ db, env, url }) => json(await invoicesBetween(db, env, url, 1000)));
+
+/** All invoices and credit notes of a period as a CSV file for the bookkeeping (opens in Excel). */
+route('GET', '/v1/owner/invoices/export', 'owner', async ({ db, env, url, session }) => {
+  const { from, to, invoices } = await invoicesBetween(db, env, url, 50_000);
+  const shop = shopOf(env);
+  const decimals = shop.currency?.decimals ?? 2;
+  const amount = (value, sign) => ((sign * value) / 10 ** decimals).toFixed(decimals);
+  const cell = (value) => (/[",\n;]/.test(String(value)) ? `"${String(value).replace(/"/g, '""')}"` : String(value));
+  const local = (iso) => new Date(Date.parse(iso) + (shop.utcOffsetHours ?? 4) * 3_600_000).toISOString().replace('T', ' ').slice(0, 16);
+  const lines = [['Number', 'Type', 'Date', 'Order', `Net (${shop.currency?.code || 'AED'})`, 'VAT', 'Total', 'VAT rate %', 'Reason']];
+  for (const inv of invoices.reverse()) {
+    const sign = inv.kind === 'credit' ? -1 : 1;
+    lines.push([inv.number, inv.title, local(inv.issuedAt), inv.orderCode || '', amount(inv.net, sign), amount(inv.vat, sign), amount(inv.total, sign), inv.vatRate, inv.reason || '']);
+  }
+  await audit(db, session, 'invoices_exported', '', `${from} to ${to}`);
+  return new Response(`﻿${lines.map((line) => line.map(cell).join(',')).join('\r\n')}\r\n`, {
+    headers: {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="invoices-${from}-${to}.csv"`,
+      'cache-control': 'no-store',
+    },
+  });
 });
 
 route('GET', '/v1/owner/staff', 'owner', async ({ db }) => {
@@ -1182,6 +1498,7 @@ route('PATCH', '/v1/owner/staff/:id', 'owner', async ({ db, params, body, sessio
     await db.batch([
       db.prepare(`DELETE FROM sessions WHERE role = 'staff' AND subject_id = ?`).bind(id),
       db.prepare('UPDATE staff SET online = 0 WHERE id = ?').bind(id),
+      db.prepare(`DELETE FROM push_devices WHERE role = 'staff' AND subject_id = ?`).bind(id),
     ]);
   }
   await audit(db, session, 'staff_changed', params.id);
@@ -1201,9 +1518,11 @@ route('POST', '/v1/owner/staff/:id/reset-password', 'owner', async ({ db, params
 route('GET', '/v1/owner/staff/:id/messages', 'owner', async ({ env, db, params }) =>
   json({ messages: await getMessages(env, db, `staff:${Number(params.id)}`) }));
 
-route('POST', '/v1/owner/staff/:id/messages', 'owner', async ({ env, db, params, body }) => {
+route('POST', '/v1/owner/staff/:id/messages', 'owner', async ({ env, db, ctx, params, body }) => {
   const thread = `staff:${Number(params.id)}`;
-  await (await addMessage(env, db, thread, 'store', text((await body()).text, 'text', { max: 1000 }))).run();
+  const message = text((await body()).text, 'text', { max: 1000 });
+  await (await addMessage(env, db, thread, 'store', message)).run();
+  tellStaff(env, db, ctx, [Number(params.id)], 'Store', message.slice(0, 200), { kind: 'store_chat' });
   return json({ messages: await getMessages(env, db, thread) }, 201);
 });
 
@@ -1265,15 +1584,15 @@ route('GET', '/v1/owner/kpis', 'owner', async ({ db, env, url }) => {
 // ------------------------------------------------------------------ Stripe
 
 /** Stripe reports payment changes here. Only works when STRIPE_WEBHOOK_SECRET is set. */
-route('POST', '/v1/stripe/webhook', null, async ({ db, env, request }) => {
+route('POST', '/v1/stripe/webhook', null, async ({ db, env, ctx, request }) => {
   const event = await verifyWebhook(env, request);
   const object = event.data?.object || {};
   const intentId = object.object === 'payment_intent' ? object.id : object.payment_intent;
   if (intentId) {
     const order = await db.prepare('SELECT * FROM orders WHERE payment_intent_id = ?').bind(intentId).first();
     if (order) {
-      if (object.object === 'payment_intent') await applyIntent(db, order, object);
-      else await syncPayment(env, db, order);
+      const after = object.object === 'payment_intent' ? await applyIntent(db, order, object) : await syncPayment(env, db, order);
+      if (!WORKABLE.includes(order.payment_status) && after) await announceOrder(env, db, ctx, await getOrder(db, order.id));
     }
   }
   return json({ received: true });
@@ -1311,7 +1630,7 @@ const SECURITY_HEADERS = {
   'cache-control': 'no-store',
 };
 
-async function handle(request, env) {
+async function handle(request, env, ctx) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
@@ -1325,7 +1644,7 @@ async function handle(request, env) {
 
     const db = env.DB;
     const params = Object.fromEntries(entry.names.map((name, index) => [name, decodeURIComponent(match[index + 1])]));
-    const context = { request, env, db, url, params, body: () => readBody(request), session: null, staff: null, customer: null };
+    const context = { request, env, ctx, db, url, params, body: (limit) => readBody(request, limit), session: null, staff: null, customer: null };
     if (entry.role) {
       const session = await sessionFrom(request, db);
       if (!session || session.role !== entry.role) throw new HttpError(401, 'login_required', 'Please log in again.');
@@ -1346,10 +1665,10 @@ async function handle(request, env) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     let response;
     try {
-      response = await handle(request, env);
+      response = await handle(request, env, ctx);
     } catch (error) {
       if (error instanceof HttpError) {
         response = json({ error: { code: error.code, message: error.message } }, error.status);

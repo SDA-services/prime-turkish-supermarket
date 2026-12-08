@@ -29,6 +29,22 @@ config.vars.SHOP_CONFIG = JSON.stringify(shop);
 config.d1_databases[0].database_name = NAME;
 if (shop.id !== 'demo') config.name = `${shop.id}-api`;
 config.vars.GOOGLE_MAPS_BROWSER_KEY = process.env.GOOGLE_MAPS_BROWSER_KEY || '';
+
+// Picture store for product pictures (Cloudflare R2). R2 has to be switched on
+// once in the Cloudflare dashboard (R2 > Purchase / Enable, free up to 10 GB).
+const BUCKET = shop.id === 'demo' ? 'baqala-images' : `${shop.id}-images`;
+try {
+  const buckets = wrangler('r2', 'bucket', 'list');
+  if (!buckets.includes(BUCKET)) {
+    console.log(`Creating the picture store "${BUCKET}" ...`);
+    wrangler('r2', 'bucket', 'create', BUCKET);
+  }
+  config.r2_buckets = [{ binding: 'IMAGES', bucket_name: BUCKET }];
+  console.log(`Pictures: stored in R2 bucket ${BUCKET}.`);
+} catch {
+  delete config.r2_buckets;
+  console.warn('::warning::R2 is not switched on in this Cloudflare account: product pictures can only be addresses. Switch on R2 in the Cloudflare dashboard and run this workflow again.');
+}
 console.log(`Shop: ${shop.name} (${shop.id}).`);
 
 // Payments: switched on when a Stripe secret key is available to the workflow.

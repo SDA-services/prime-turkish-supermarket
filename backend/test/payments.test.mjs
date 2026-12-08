@@ -84,7 +84,8 @@ check('the payment method is shown as text', r.data.order.payment.method === 'Ap
 r = await call('GET', '/v1/staff/orders', { token: rider });
 check('the paid order reaches the riders', r.data.orders.some((o) => o.id === a.id));
 await call('POST', `/v1/staff/orders/${a.id}/confirm`, { token: rider });
-await call('POST', `/v1/staff/orders/${a.id}/items/strawberry`, { token: rider, body: { action: 'packed' } });
+r = await call('POST', `/v1/staff/orders/${a.id}/items/strawberry`, { token: rider, body: { action: 'quantity', quantity: 1.5 } });
+check('the rider packs less than ordered (1.5 of 2)', r.status === 200 && r.data.order.items.find((i) => i.productId === 'strawberry').packedQuantity === 1.5, r.data);
 await call('POST', `/v1/staff/orders/${a.id}/items/yogurt`, { token: rider, body: { action: 'packed' } });
 r = await call('POST', `/v1/staff/orders/${a.id}/items/donut`, { token: rider, body: { action: 'remove' } });
 const packedTotal = r.data.order.total;
@@ -93,6 +94,12 @@ r = await call('POST', `/v1/staff/orders/${a.id}/packed`, { token: rider });
 check('packing charges the real amount', r.status === 200 && r.data.order.payment.status === 'paid' && r.data.order.payment.charged === packedTotal, r.data);
 const intentA = await stripe(`/test/intents/${aIntent}`);
 check('Stripe charged only the packed amount', intentA.status === 'succeeded' && intentA.amount_received === packedTotal, intentA);
+await call('POST', `/v1/staff/orders/${a.id}/start`, { token: rider });
+await call('POST', `/v1/staff/orders/${a.id}/arrive`, { token: rider });
+r = await call('POST', `/v1/staff/orders/${a.id}/complete`, { token: rider, body: { handover: 'Handed to customer' } });
+r = await call('GET', `/v1/orders/${a.id}/invoices`, { tracking: aToken });
+check('the delivered order has a receipt over the charged amount (shop without VAT number)', r.data.invoices.length === 1
+  && r.data.invoices[0].title === 'Receipt' && r.data.invoices[0].total === packedTotal && r.data.invoices[0].vat === 0, r.data);
 
 r = await call('POST', `/v1/owner/orders/${a.id}/refund`, { token: rider, body: { amount: 100, reason: 'x' } });
 check('a rider cannot refund', r.status === 401, r);
@@ -107,6 +114,8 @@ check('owner refunds the rest', r.status === 200 && r.data.order.payment.status 
 r = await call('GET', `/v1/owner/orders/${a.id}`, { token: owner });
 check('the refunds are listed with their reasons', r.data.refunds.length === 2 && r.data.refunds[0].reason === 'Strawberries were bruised', r.data.refunds);
 check('the customer is told about the refund', r.data.messages.some((m) => m.text.includes('refunded AED 5.25')), r.data.messages);
+check('each refund after delivery gets a credit note', r.data.invoices.length === 3 && r.data.invoices.filter((i) => i.kind === 'credit').map((i) => i.total).join() === `525,${packedTotal - 525}`
+  && /^CN-\d{4}-000002$/.test(r.data.invoices[2].number) && r.data.invoices[1].title === 'Credit Note', r.data.invoices);
 
 // ---- 2. paid order cancelled by the store before packing: reservation released ----
 const milkBefore = await stockOf(owner, 'milk');

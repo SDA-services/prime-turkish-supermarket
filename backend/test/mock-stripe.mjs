@@ -25,6 +25,7 @@ function signToken(claims, wrongKey) {
 const PORT = Number(process.env.MOCK_STRIPE_PORT || 12111);
 const intents = new Map();
 const revoked = [];
+const pushes = [];
 const charges = new Map();
 const idempotent = new Map();
 let counter = 0;
@@ -63,6 +64,21 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, {});
   }
   if (path === '/test/revoked') return send(res, 200, { revoked });
+
+  // Firebase push stand-ins: Google login for the service account, and sending.
+  if (path === '/fcm/token') {
+    const parts = (form.get('assertion') || '').split('.');
+    return send(res, parts.length === 3 ? 200 : 400, { access_token: 'fcm-access', expires_in: 3600 });
+  }
+  const fcm = /^\/v1\/projects\/([^/]+)\/messages:send$/.exec(path);
+  if (fcm) {
+    if (req.headers.authorization !== 'Bearer fcm-access') return send(res, 401, { error: { status: 'UNAUTHENTICATED' } });
+    const message = JSON.parse(raw).message;
+    if (message.token === 'gone-phone') return send(res, 404, { error: { status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } });
+    pushes.push({ project: fcm[1], ...message });
+    return send(res, 200, { name: `projects/${fcm[1]}/messages/${pushes.length}` });
+  }
+  if (path === '/test/pushes') return send(res, 200, { pushes });
 
   // Google Geocoding stand-in (used by /v1/geo/...).
   if (path === '/maps/api/geocode/json') {

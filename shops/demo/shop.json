@@ -63,5 +63,29 @@
       "welcomeText": "Groceries from baqala Marina, now or in a time slot you choose.",
       "tagline": "Fresh groceries, delivered fast"
     }
+  },
+  "invoice": {
+    "$comment": "Seller details on invoices (from the trade licence). Without a TRN the shop issues receipts without VAT. Prices in the shop include VAT.",
+    "legalName": "",
+    "address": "",
+    "trn": "",
+    "vatRate": 5,
+    "email": "",
+    "prefix": "INV",
+    "creditPrefix": "CN"
+  },
+  "push": {
+    "$comment": "Firebase project of the shop for push messages (Project settings > General). These ids are not secret; the server key is (FCM_SERVICE_ACCOUNT). Empty: no push, the apps ask the server every few seconds.",
+    "projectId": "",
+    "senderId": "",
+    "apiKey": "",
+    "customer": {
+      "androidAppId": "",
+      "iosAppId": ""
+    },
+    "team": {
+      "androidAppId": "",
+      "iosAppId": ""
+    }
   }
 }

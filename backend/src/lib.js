@@ -17,10 +17,10 @@ export function json(data, status = 200) {
   });
 }
 
-/** Reads a JSON body of at most 64 kB. */
-export async function readBody(request) {
+/** Reads a JSON body of at most `limit` bytes (64 kB unless a route allows more). */
+export async function readBody(request, limit = 64 * 1024) {
   const text = await request.text();
-  if (text.length > 64 * 1024) throw new HttpError(413, 'too_large', 'The request is too large.');
+  if (text.length > limit) throw new HttpError(413, 'too_large', 'The request is too large.');
   if (!text) return {};
   try {
     const body = JSON.parse(text);

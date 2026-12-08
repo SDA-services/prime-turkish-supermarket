@@ -15,6 +15,8 @@
 #             A live key only works after the variable ALLOW_LIVE_PAYMENTS is set to "yes".
 #             Google Maps (optional): GOOGLE_MAPS_SERVER_KEY (secret, address search)
 #             and GOOGLE_MAPS_BROWSER_KEY (variable, dashboard map).
+#             Push messages (optional): FCM_SERVICE_ACCOUNT (secret, Firebase service account JSON).
+#             Product pictures: Cloudflare R2 switched on in the account (picture store made automatically).
 #             White label: the variable SHOP names the shop (shops/<SHOP>/shop.json, default "demo").
 name: Server
 
@@ -78,6 +80,8 @@ jobs:
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}
       APPLE_PRIVATE_KEY: ${{ secrets.APPLE_PRIVATE_KEY }}
+      # Push messages: JSON key of a service account of the shop's Firebase project.
+      FCM_SERVICE_ACCOUNT: ${{ secrets.FCM_SERVICE_ACCOUNT }}
     steps:
       - name: Check that the Cloudflare secrets exist
         id: ready
@@ -137,6 +141,9 @@ jobs:
           echo "$APPLE_PRIVATE_KEY" | npx wrangler secret put APPLE_PRIVATE_KEY -c wrangler.deploy.json
           echo "$APPLE_TEAM_ID" | npx wrangler secret put APPLE_TEAM_ID -c wrangler.deploy.json
           echo "$APPLE_KEY_ID" | npx wrangler secret put APPLE_KEY_ID -c wrangler.deploy.json
+      - name: Store the push key (Firebase)
+        if: steps.ready.outputs.ok == 'true' && env.FCM_SERVICE_ACCOUNT != ''
+        run: printf '%s' "$FCM_SERVICE_ACCOUNT" | npx wrangler secret put FCM_SERVICE_ACCOUNT -c wrangler.deploy.json
       - name: Store the Google Maps server key
         if: steps.ready.outputs.ok == 'true' && env.GOOGLE_MAPS_SERVER_KEY != ''
         run: echo "$GOOGLE_MAPS_SERVER_KEY" | npx wrangler secret put GOOGLE_MAPS_SERVER_KEY -c wrangler.deploy.json

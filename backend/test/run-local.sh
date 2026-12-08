@@ -47,8 +47,17 @@ start_server() { # port state-dir log, then extra --var arguments
 node test/mock-stripe.mjs >/tmp/baqala-mock-stripe.log 2>&1 &
 PIDS+=($!)
 
+# Firebase service account with a throwaway key (push messages go to the mock).
+FCM_ACCOUNT=$(node -e "const {generateKeyPairSync}=require('crypto');const k=generateKeyPairSync('rsa',{modulusLength:2048}).privateKey.export({type:'pkcs8',format:'pem'});process.stdout.write(JSON.stringify({project_id:'test-shop',client_email:'push@test-shop.iam.gserviceaccount.com',private_key:k}))")
+# The demo shop with a VAT number, so invoices are tax invoices with 5 % VAT.
+TAX_SHOP=$(node -e "const s=require('../shops/demo/shop.json');s.invoice={...s.invoice,legalName:'Baqala Marina Trading LLC',trn:'100123456700003'};process.stdout.write(JSON.stringify(s))")
+
 echo "== without payments"
 start_server 8799 .wrangler/test-state /tmp/baqala-dev.log \
+  --var "SHOP_CONFIG:$TAX_SHOP" \
+  --var "FCM_SERVICE_ACCOUNT:$FCM_ACCOUNT" \
+  --var GOOGLE_OAUTH_URL:http://127.0.0.1:12111/fcm/token \
+  --var FCM_BASE:http://127.0.0.1:12111 \
   --var GOOGLE_MAPS_SERVER_KEY:maps-test-key \
   --var GOOGLE_API_BASE:http://127.0.0.1:12111
 API_URL="http://127.0.0.1:8799" SETUP_KEY=local-setup-key node test/api.test.mjs

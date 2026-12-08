@@ -65,6 +65,12 @@ function validate(shop, folder) {
     if (login[key] != null && typeof login[key] !== 'string') p.push(`"login.${key}" must be a text`);
   }
   if (login.googleIosClientId && !/\.apps\.googleusercontent\.com$/.test(login.googleIosClientId)) p.push('"login.googleIosClientId" must end with .apps.googleusercontent.com');
+  const inv = shop.invoice || {};
+  if (inv.trn && !/^\d{15}$/.test(inv.trn)) p.push('"invoice.trn": the 15-digit Tax Registration Number, or empty');
+  if (inv.vatRate != null && (typeof inv.vatRate !== 'number' || inv.vatRate < 0 || inv.vatRate > 30)) p.push('"invoice.vatRate": a number like 5');
+  for (const key of ['prefix', 'creditPrefix']) if (inv[key] != null && !/^[A-Z]{1,6}$/.test(inv[key])) p.push(`"invoice.${key}": 1 to 6 capital letters`);
+  const push = shop.push || {};
+  for (const key of ['projectId', 'senderId', 'apiKey']) if (push[key] != null && typeof push[key] !== 'string') p.push(`"push.${key}" must be a text`);
   const weeks = shop.privacy?.retentionWeeks;
   if (!Number.isInteger(weeks) || weeks < 1 || weeks > 520) p.push('"privacy.retentionWeeks": whole number of weeks between 1 and 520');
   return p;
@@ -110,6 +116,12 @@ function dartDefines(shop, app) {
     TEXT_WELCOME_TITLE: encodeURIComponent(shop.ui?.texts?.welcomeTitle || ''),
     TEXT_WELCOME: encodeURIComponent(shop.ui?.texts?.welcomeText || ''),
     TEXT_TAGLINE: encodeURIComponent(shop.ui?.texts?.tagline || ''),
+    // Push messages (Firebase). All empty: push is off in this app.
+    FCM_PROJECT_ID: shop.push?.projectId || '',
+    FCM_SENDER_ID: shop.push?.senderId || '',
+    FCM_API_KEY: shop.push?.apiKey || '',
+    FCM_ANDROID_APP_ID: shop.push?.[app]?.androidAppId || '',
+    FCM_IOS_APP_ID: shop.push?.[app]?.iosAppId || '',
   };
 }
 
@@ -203,6 +215,8 @@ function create(id, name) {
   shop.apps.team = { name: `${name.split(' ')[0]} Team`.slice(0, 30), androidId: `ae.sdaservices.${word}.team`, iosId: `ae.sdaservices.${word}.team` };
   shop.apps.appleMerchantId = '';
   shop.login = { ...shop.login, appleServicesId: '', googleServerClientId: '', googleIosClientId: '' };
+  shop.invoice = { ...shop.invoice, legalName: name, address: '', trn: '', email: '' };
+  shop.push = { ...shop.push, projectId: '', senderId: '', apiKey: '', customer: { androidAppId: '', iosAppId: '' }, team: { androidAppId: '', iosAppId: '' } };
   shop.ui = { texts: { welcomeTitle: 'Market fresh.\nAt your door.', welcomeText: `Groceries from ${name}, now or in a time slot you choose.`, tagline: '' } };
   mkdirSync(join(SHOPS, id));
   writeFileSync(join(SHOPS, id, 'shop.json'), `${JSON.stringify(shop, null, 2)}\n`);

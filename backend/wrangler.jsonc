@@ -17,6 +17,10 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Product pictures uploaded in the dashboard (Cloudflare R2). The publish
+  // workflow creates the store "<shop>-images" and leaves this out when R2 is
+  // not switched on in the Cloudflare account (then pictures are addresses only).
+  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "baqala-images" }],
   "vars": {
     // Other websites that may call this server from a browser. Empty: none.
     // The dashboard needs no entry, it comes from the same address.

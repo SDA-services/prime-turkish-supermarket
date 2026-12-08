@@ -72,5 +72,8 @@ export function publicShop(shop, env, store) {
       search: Boolean(env.GOOGLE_MAPS_SERVER_KEY),
     },
     payments: env.PAYMENTS === 'stripe' ? 'stripe' : 'off',
+    // What this server has switched on (the dashboard hides what is missing).
+    features: { images: Boolean(env.IMAGES), push: Boolean(env.FCM_SERVICE_ACCOUNT), invoices: true },
+    invoice: { vatRegistered: Boolean(shop.invoice?.trn) },
   };
 }
