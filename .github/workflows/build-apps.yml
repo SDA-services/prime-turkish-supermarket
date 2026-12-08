@@ -24,6 +24,13 @@ permissions:
 
 env:
   FLUTTER_CHANNEL: stable
+  # Repository variables (Settings > Secrets and variables > Actions > Variables):
+  #   API_URL            address of the published server. Without it the apps are demos with sample data.
+  #   APPLE_MERCHANT_ID  Apple Pay merchant ID from the shop's Apple developer account
+  #   TEST_PAYMENTS      "false" for the live app; otherwise the checkout shows the test-card hint
+  API_URL: ${{ vars.API_URL }}
+  APPLE_MERCHANT_ID: ${{ vars.APPLE_MERCHANT_ID }}
+  TEST_PAYMENTS: ${{ vars.TEST_PAYMENTS || 'true' }}
   # App id prefix. The full id (for example ae.baqala.baqala) is permanent once
   # an app is in the stores, so settle it before the first store upload.
   APP_ORG: ae.baqala
@@ -139,7 +146,10 @@ jobs:
         # moment ("429 Too Many Requests"), so the build gets three tries.
         run: |
           for attempt in 1 2 3; do
-            if flutter build apk --release --build-number "$GITHUB_RUN_NUMBER"; then
+            if flutter build apk --release --build-number "$GITHUB_RUN_NUMBER" \
+                --dart-define=API_URL="$API_URL" \
+                --dart-define=APPLE_MERCHANT_ID="$APPLE_MERCHANT_ID" \
+                --dart-define=TEST_PAYMENTS="$TEST_PAYMENTS"; then
               exit 0
             fi
             echo "Build attempt $attempt failed. Waiting a minute before the next try."
@@ -175,7 +185,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Compile for iPhone without signing
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --dart-define=API_URL="$API_URL" --dart-define=APPLE_MERCHANT_ID="$APPLE_MERCHANT_ID"
 
   publish:
     name: Publish test builds
@@ -201,7 +211,11 @@ jobs:
             exit 0
           fi
           ls -l apk
-          notes="Android test builds, made automatically from the newest code (build ${GITHUB_RUN_NUMBER}). Sample data only: no real orders, payments or logins."
+          if [ -n "$API_URL" ]; then
+            notes="Android test builds, made automatically from the newest code (build ${GITHUB_RUN_NUMBER}). The customer app orders from the shop's server at ${API_URL}; payments run in Stripe's test mode unless the server has a live key."
+          else
+            notes="Android test builds, made automatically from the newest code (build ${GITHUB_RUN_NUMBER}). Demo with sample data: no real orders, payments or logins."
+          fi
           if gh release view test-builds >/dev/null 2>&1; then
             gh release upload test-builds apk/*.apk --clobber
             gh release edit test-builds --notes "$notes"

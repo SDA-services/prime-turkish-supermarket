@@ -42,7 +42,7 @@ class TrackingScreen extends StatelessWidget {
                   Expanded(child: Text('Order Tracking', textAlign: TextAlign.center, style: display(20, color: AppColors.white))),
                   SizedBox(
                     width: 76,
-                    child: Text('#BQ-2048', textAlign: TextAlign.right, style: body(13, color: AppColors.lime, weight: FontWeight.w600)),
+                    child: Text('#${cart.orderCode}', textAlign: TextAlign.right, style: body(13, color: AppColors.lime, weight: FontWeight.w600)),
                   ),
                 ],
               ),

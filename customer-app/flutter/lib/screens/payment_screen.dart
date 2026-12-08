@@ -1,16 +1,20 @@
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
 import '../cart.dart';
+import '../checkout.dart';
 import '../theme.dart';
 import 'home_shell.dart';
 
-/// Payment. The wallet that is offered depends on the phone:
-/// Apple Pay on iPhone, Google Pay and Samsung Pay on Android.
+/// Payment.
 ///
-/// UI only: nothing is charged. For real payments connect Stripe (package
-/// `flutter_stripe`) and a small backend. On iPhone the Apple Pay button must
-/// then be Apple's own button, not a custom one.
+/// Connected to the shop's server (build with API_URL): the order goes to
+/// the server and Stripe's own payment sheet opens, with card, Apple Pay and
+/// Google Pay. See checkout.dart.
+///
+/// Demo (no API_URL): the wallet that is offered depends on the phone, and
+/// nothing is charged.
 class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key});
 
@@ -20,6 +24,8 @@ class PaymentScreen extends StatefulWidget {
 
 class _PaymentScreenState extends State<PaymentScreen> {
   String _method = 'card';
+  bool _busy = false;
+  String? _error;
 
   InputDecoration _field(String hint) {
     return InputDecoration(
@@ -100,8 +106,38 @@ class _PaymentScreenState extends State<PaymentScreen> {
     );
   }
 
-  void _pay(CartModel cart) {
-    cart.placeOrder();
+  Future<void> _pay(CartModel cart) async {
+    if (_busy) {
+      return;
+    }
+    if (Api.enabled) {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      try {
+        await placeOrderAndPay(cart);
+      } on PaymentCancelled {
+        if (mounted) {
+          setState(() => _error = 'Payment cancelled. Nothing was charged.');
+        }
+        return;
+      } on ApiException catch (error) {
+        if (mounted) {
+          setState(() => _error = error.message);
+        }
+        return;
+      } finally {
+        if (mounted) {
+          setState(() => _busy = false);
+        }
+      }
+      if (!mounted) {
+        return;
+      }
+    } else {
+      cart.placeOrder();
+    }
     // Back to the tabs with "Orders" open, so the tracking screen is shown.
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const HomeShell(initialTab: 2)),
@@ -114,7 +150,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final cart = AppScope.of(context);
     final isIPhone = defaultTargetPlatform == TargetPlatform.iOS;
     final String payLabel;
-    if (_method == 'apple') {
+    if (Api.enabled) {
+      payLabel = _busy ? 'Please wait…' : 'Pay ${aed(cart.total)}';
+    } else if (_method == 'apple') {
       payLabel = 'Pay with Apple Pay';
     } else if (_method == 'google') {
       payLabel = 'Pay with Google Pay';
@@ -176,14 +214,51 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     const SizedBox(height: 20),
                     Text('Pay With', style: display(20)),
                     const SizedBox(height: 12),
-                    if (isIPhone)
+                    if (Api.enabled) ...[
+                      SectionCard(
+                        child: Row(
+                          children: [
+                            const AppIcon('card', size: 24),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isIPhone ? 'Card or Apple Pay' : 'Card or Google Pay',
+                                    style: body(16, weight: FontWeight.w600),
+                                  ),
+                                  Text(
+                                    'You choose in the next step. The amount is only reserved; '
+                                    'you pay for what is actually packed.',
+                                    style: body(14, color: AppColors.secondary),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (Api.testPayments)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Container(
+                            padding: const EdgeInsets.all(14),
+                            decoration: BoxDecoration(color: const Color(0xFFFFF4C2), borderRadius: BorderRadius.circular(16)),
+                            child: Text(
+                              'Test mode: no real money. Use the card 4242 4242 4242 4242, any future date and any CVC.',
+                              style: body(14, color: const Color(0xFF4A3800), weight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                    ] else if (isIPhone)
                       _option('apple', 'phonepay', 'Apple Pay')
                     else ...[
                       _option('google', 'phonepay', 'Google Pay'),
                       _option('samsung', 'phonepay', 'Samsung Pay'),
                     ],
-                    _option('card', 'card', 'Credit or Debit Card', subtitle: 'Visa, Mastercard'),
-                    if (_method == 'card') ...[
+                    if (!Api.enabled) _option('card', 'card', 'Credit or Debit Card', subtitle: 'Visa, Mastercard'),
+                    if (!Api.enabled && _method == 'card') ...[
                       const SizedBox(height: 4),
                       _labelled(
                         'Card Number',
@@ -231,8 +306,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
                             Text(aed(cart.total), style: display(22)),
                           ],
                         ),
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                _error!,
+                                textAlign: TextAlign.center,
+                                style: body(15, color: const Color(0xFF9B1C13), weight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
                         const SizedBox(height: 10),
-                        PrimaryButton(label: payLabel, onTap: () => _pay(cart)),
+                        PrimaryButton(label: payLabel, onTap: _busy ? null : () => _pay(cart)),
                         const SizedBox(height: 8),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,

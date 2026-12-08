@@ -28,6 +28,20 @@ class CartModel extends ChangeNotifier {
   int dayIndex = 0;
   int slotIndex = 0;
 
+  // Contact and address details from the address screen.
+  String customerName = '';
+  String customerPhone = '';
+  String building = '';
+  String apartment = '';
+  String riderNote = '';
+  String addressLabel = 'Home';
+
+  /// The order on the tracking screen: its number, and for orders placed on
+  /// the server its id and the secret token that opens it.
+  String orderCode = 'BQ-2048';
+  int? orderId;
+  String? trackingToken;
+
   /// The order shown on the tracking screen. Starts with a sample order.
   List<CartLine> orderLines = <CartLine>[
     CartLine(Catalog.product('banana'), 1),
@@ -62,15 +76,41 @@ class CartModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Turns the cart into the current order and empties the cart.
-  void placeOrder() {
+  /// Turns the cart into the current order and empties the cart. The server
+  /// values are given for orders placed online; the demo leaves them out.
+  void placeOrder({String? code, int? id, String? token, int? total}) {
     if (lines.isEmpty) {
       return;
     }
     orderLines = lines;
-    orderTotal = total;
+    orderTotal = total ?? this.total;
+    orderCode = code ?? orderCode;
+    orderId = id;
+    trackingToken = token;
     _quantities.clear();
     notifyListeners();
+  }
+
+  void setContact({
+    required String name,
+    required String phone,
+    required String building,
+    required String apartment,
+    required String note,
+    required String label,
+  }) {
+    customerName = name;
+    customerPhone = phone;
+    this.building = building;
+    this.apartment = apartment;
+    riderNote = note;
+    addressLabel = label;
+    notifyListeners();
+  }
+
+  /// Street line sent to the shop, for example "Marina Walk, Tower 4, Apt 1204".
+  String get addressLine {
+    return ['Marina Walk', if (building.isNotEmpty) building, if (apartment.isNotEmpty) 'Apt $apartment'].join(', ');
   }
 
   void setDelivery({required bool now, int? day, int? slot}) {

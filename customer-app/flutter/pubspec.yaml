@@ -12,6 +12,8 @@ dependencies:
   # Material widgets. Since Flutter 3.50 they live in this package instead of
   # package:flutter/material.dart.
   material_ui: ^1.0.0
+  # Stripe's payment sheet: card, Apple Pay, Google Pay.
+  flutter_stripe: ^15.0.0
 
 dev_dependencies:
   flutter_test:

@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
+import '../cart.dart';
 import '../theme.dart';
 import '../widgets/map_placeholder.dart';
 import 'payment_screen.dart';
@@ -20,6 +22,41 @@ class AddressScreen extends StatefulWidget {
 class _AddressScreenState extends State<AddressScreen> {
   static const List<String> _labels = ['Home', 'Work', 'Other'];
   String _label = 'Home';
+  String? _error;
+
+  final TextEditingController _name = TextEditingController();
+  final TextEditingController _phone = TextEditingController();
+  final TextEditingController _building = TextEditingController();
+  final TextEditingController _apartment = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  bool _filled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_filled) {
+      return;
+    }
+    // Start with what the customer entered last time.
+    _filled = true;
+    final cart = AppScope.of(context);
+    _name.text = cart.customerName;
+    _phone.text = cart.customerPhone;
+    _building.text = cart.building;
+    _apartment.text = cart.apartment;
+    _note.text = cart.riderNote;
+    _label = cart.addressLabel;
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _building.dispose();
+    _apartment.dispose();
+    _note.dispose();
+    super.dispose();
+  }
 
   InputDecoration _field(String hint) {
     return InputDecoration(
@@ -46,6 +83,22 @@ class _AddressScreenState extends State<AddressScreen> {
   }
 
   void _confirm() {
+    final name = _name.text.trim();
+    final phone = _phone.text.trim();
+    // The demo needs no details; a real order does, so the rider can call.
+    if (Api.enabled && (name.isEmpty || phone.replaceAll(RegExp(r'[^0-9]'), '').length < 7)) {
+      setState(() => _error = 'Enter your name and a mobile number, so the rider can reach you.');
+      return;
+    }
+    setState(() => _error = null);
+    AppScope.of(context).setContact(
+      name: name,
+      phone: phone,
+      building: _building.text.trim(),
+      apartment: _apartment.text.trim(),
+      note: _note.text.trim(),
+      label: _label,
+    );
     if (widget.checkout) {
       open<void>(context, const PaymentScreen());
     } else {
@@ -136,16 +189,59 @@ class _AddressScreenState extends State<AddressScreen> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: _labelled('Building / Villa', TextField(style: body(16), decoration: _field('e.g. Tower 4')))),
+                      Expanded(
+                        child: _labelled(
+                          'Your Name',
+                          TextField(
+                            controller: _name,
+                            textCapitalization: TextCapitalization.words,
+                            autofillHints: const [AutofillHints.name],
+                            style: body(16),
+                            decoration: _field('e.g. Omar H.'),
+                          ),
+                        ),
+                      ),
                       const SizedBox(width: 12),
-                      Expanded(child: _labelled('Apartment / Floor', TextField(style: body(16), decoration: _field('e.g. 1204')))),
+                      Expanded(
+                        child: _labelled(
+                          'Mobile Number',
+                          TextField(
+                            controller: _phone,
+                            keyboardType: TextInputType.phone,
+                            autofillHints: const [AutofillHints.telephoneNumber],
+                            style: body(16),
+                            decoration: _field('05X XXX XXXX'),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: _labelled('Building / Villa', TextField(controller: _building, style: body(16), decoration: _field('e.g. Tower 4'))),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _labelled('Apartment / Floor', TextField(controller: _apartment, style: body(16), decoration: _field('e.g. 1204'))),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 12),
                   _labelled(
                     'Note for the rider (optional)',
-                    TextField(style: body(16), decoration: _field('Gate code, landmark, call on arrival')),
+                    TextField(controller: _note, style: body(16), decoration: _field('Gate code, landmark, call on arrival')),
                   ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(_error!, style: body(15, color: const Color(0xFF9B1C13), weight: FontWeight.w600)),
+                      ),
+                    ),
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
