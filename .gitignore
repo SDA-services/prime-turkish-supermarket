@@ -12,3 +12,9 @@ build/
 node_modules/
 .wrangler/
 wrangler.deploy.json
+# Written by tools/shop.mjs for the shop being built (see shops/README.md)
+shop.defines.json
+shop.properties
+Shop.xcconfig
+.dev.vars
+demo-logins.txt

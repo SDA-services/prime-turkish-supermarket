@@ -5,6 +5,9 @@
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
+  // The store dashboard is served from the same address as the server: /
+  // opens the dashboard, /v1/... is the server.
+  "assets": { "directory": "../store-dashboard/web" },
   "d1_databases": [
     {
       // No database_id on purpose: the first deploy creates the database in
@@ -25,7 +28,13 @@
     // Public Stripe key for the app (pk_test_... or pk_live_...).
     "STRIPE_PUBLISHABLE_KEY": "",
     // Unpaid orders are dropped after this many minutes and their stock freed.
-    "PENDING_TIMEOUT_MINUTES": "30"
+    "PENDING_TIMEOUT_MINUTES": "30",
+    // Google Maps key for the dashboard map. A browser key: limit it in Google
+    // Cloud to the dashboard address. The server key for address search
+    // (GOOGLE_MAPS_SERVER_KEY) is a secret, never set here.
+    "GOOGLE_MAPS_BROWSER_KEY": ""
+    // SHOP_CONFIG (the shop's settings file) is added by scripts/deploy-config.mjs
+    // and, on your own computer, by tools/shop.mjs (backend/.dev.vars).
   },
   // Every 10 minutes: pick up missed payments, drop unpaid orders.
   "triggers": { "crons": ["*/10 * * * *"] }

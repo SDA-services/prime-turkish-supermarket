@@ -13,6 +13,9 @@
 #               STRIPE_PUBLISHABLE_KEY   public key, pk_test_... (may also be a repository variable)
 #               STRIPE_WEBHOOK_SECRET    optional, whsec_... of a webhook to <server>/v1/stripe/webhook
 #             A live key only works after the variable ALLOW_LIVE_PAYMENTS is set to "yes".
+#             Google Maps (optional): GOOGLE_MAPS_SERVER_KEY (secret, address search)
+#             and GOOGLE_MAPS_BROWSER_KEY (variable, dashboard map).
+#             White label: the variable SHOP names the shop (shops/<SHOP>/shop.json, default "demo").
 name: Server
 
 on:
@@ -20,6 +23,9 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "shops/**"
+      - "tools/**"
+      - "store-dashboard/web/**"
       - ".github/workflows/backend.yml"
   workflow_dispatch:
 
@@ -41,6 +47,8 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci
+      - name: Check the shop files
+        run: node ../tools/shop.mjs check
       - run: npm test
       - name: Show the server log if a check failed
         if: failure()
@@ -63,6 +71,9 @@ jobs:
       STRIPE_PUBLISHABLE_KEY: ${{ vars.STRIPE_PUBLISHABLE_KEY || secrets.STRIPE_PUBLISHABLE_KEY }}
       STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
       ALLOW_LIVE_PAYMENTS: ${{ vars.ALLOW_LIVE_PAYMENTS }}
+      SHOP: ${{ vars.SHOP || 'demo' }}
+      GOOGLE_MAPS_SERVER_KEY: ${{ secrets.GOOGLE_MAPS_SERVER_KEY }}
+      GOOGLE_MAPS_BROWSER_KEY: ${{ vars.GOOGLE_MAPS_BROWSER_KEY }}
     steps:
       - name: Check that the Cloudflare secrets exist
         id: ready
@@ -88,7 +99,7 @@ jobs:
         run: node scripts/deploy-config.mjs
       - name: Bring the database tables up to date
         if: steps.ready.outputs.ok == 'true'
-        run: npx wrangler d1 migrations apply baqala --remote -c wrangler.deploy.json
+        run: npx wrangler d1 migrations apply DB --remote -c wrangler.deploy.json
       - name: Publish the server
         if: steps.ready.outputs.ok == 'true'
         run: npx wrangler deploy -c wrangler.deploy.json
@@ -105,7 +116,10 @@ jobs:
           if [ "$ALLOW_LIVE_PAYMENTS" = "yes" ]; then
             echo "yes" | npx wrangler secret put ALLOW_LIVE_PAYMENTS -c wrangler.deploy.json
           fi
+      - name: Store the Google Maps server key
+        if: steps.ready.outputs.ok == 'true' && env.GOOGLE_MAPS_SERVER_KEY != ''
+        run: echo "$GOOGLE_MAPS_SERVER_KEY" | npx wrangler secret put GOOGLE_MAPS_SERVER_KEY -c wrangler.deploy.json
       - name: Show the server address
         if: steps.ready.outputs.ok == 'true'
         run: |
-          echo "::notice::The server is published. Its address is shown in the 'Publish the server' step (https://baqala-api.<account>.workers.dev). Set it as the repository variable API_URL so the apps use it."
+          echo "::notice::The server is published. Its address is shown in the 'Publish the server' step (https://<name>-api.<account>.workers.dev). The store dashboard opens at that address too. Set it as the repository variable API_URL so the apps use it."

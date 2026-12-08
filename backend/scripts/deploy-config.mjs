@@ -3,8 +3,12 @@
 // wrangler.deploy.json, the settings file with the database id filled in.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { loadShop } from '../../tools/shop.mjs';
 
-const NAME = 'baqala';
+// The shop this server is for (white label). SHOP=<id> picks shops/<id>/shop.json.
+const shop = loadShop(process.env.SHOP || 'demo');
+// One server and one database per shop. The demo keeps its first names.
+const NAME = shop.id === 'demo' ? 'baqala' : `${shop.id}-db`;
 const wrangler = (...args) => execFileSync('npx', ['wrangler', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
 const find = () => JSON.parse(wrangler('d1', 'list', '--json')).find((db) => db.name === NAME);
 
@@ -20,6 +24,12 @@ if (!id) throw new Error(`Could not find or create the D1 database "${NAME}".`);
 // wrangler.jsonc has comments on lines of their own; drop them to get plain JSON.
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8').replace(/^\s*\/\/.*$/gm, ''));
 config.d1_databases[0].database_id = id;
+
+config.vars.SHOP_CONFIG = JSON.stringify(shop);
+config.d1_databases[0].database_name = NAME;
+if (shop.id !== 'demo') config.name = `${shop.id}-api`;
+config.vars.GOOGLE_MAPS_BROWSER_KEY = process.env.GOOGLE_MAPS_BROWSER_KEY || '';
+console.log(`Shop: ${shop.name} (${shop.id}).`);
 
 // Payments: switched on when a Stripe secret key is available to the workflow.
 if (process.env.STRIPE_SECRET_KEY) {

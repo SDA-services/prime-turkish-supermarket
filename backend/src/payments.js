@@ -18,6 +18,7 @@
 //   ALLOW_LIVE_PAYMENTS     must be "yes" before a live key (sk_live_...) is accepted
 //   STRIPE_API_BASE         only for tests: address of a fake Stripe
 
+import { shopOf } from './shop.js';
 import { HttpError, now } from './lib.js';
 
 export const paymentsOn = (env) => env.PAYMENTS === 'stripe';
@@ -99,7 +100,7 @@ export async function startPayment(env, db, order) {
     '/v1/payment_intents',
     {
       amount: order.total,
-      currency: 'aed',
+      currency: (shopOf(env).currency?.code || 'AED').toLowerCase(),
       capture_method: 'manual',
       automatic_payment_methods: { enabled: true },
       description: `Order ${order.code}`,

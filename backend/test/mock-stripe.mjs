@@ -34,6 +34,21 @@ const server = http.createServer(async (req, res) => {
   const form = new URLSearchParams(req.method === 'GET' ? url.search : raw);
   const path = url.pathname;
 
+  // Google Geocoding stand-in (used by /v1/geo/...).
+  if (path === '/maps/api/geocode/json') {
+    if (url.searchParams.get('key') !== 'maps-test-key') return send(res, 200, { status: 'REQUEST_DENIED', results: [] });
+    if (url.searchParams.get('address') === 'nowhere') return send(res, 200, { status: 'ZERO_RESULTS', results: [] });
+    const [lat, lng] = (url.searchParams.get('latlng') || '25.0812,55.1385').split(',').map(Number);
+    return send(res, 200, {
+      status: 'OK',
+      results: [{
+        formatted_address: 'Marina Gate 1, Dubai Marina, Dubai',
+        address_components: [{ long_name: 'Dubai Marina', types: ['neighborhood', 'political'] }],
+        geometry: { location: { lat, lng } },
+      }],
+    });
+  }
+
   if (path.startsWith('/test/')) {
     if (path === '/test/fail-next-capture') {
       failNextCapture = true;

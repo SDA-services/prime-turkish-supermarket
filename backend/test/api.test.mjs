@@ -29,6 +29,19 @@ const stockOf = async (token, id) => (await call('GET', '/v1/owner/products', { 
 let r = await call('GET', '/v1/catalog');
 check('catalogue lists 6 categories and 30 products', r.status === 200 && r.data.categories.length === 6 && r.data.products.length === 30, r);
 
+// ---- shop settings and address search (white label) ----
+r = await call('GET', '/v1/config');
+check('the shop settings are public, without secrets', r.status === 200 && r.data.shop.id === 'demo' && r.data.shop.currency.code === 'AED'
+  && r.data.shop.store.location.lat === 25.0805 && r.data.shop.maps.search === true && !JSON.stringify(r.data).includes('maps-test-key'), r);
+r = await call('GET', '/v1/geo/reverse?lat=25.0812&lng=55.1385');
+check('a map position becomes an address', r.status === 200 && r.data.result.label.startsWith('Marina Gate') && r.data.result.area === 'Dubai Marina', r);
+r = await call('GET', '/v1/geo/search?q=Marina%20Gate');
+check('an address search finds places', r.status === 200 && r.data.results.length === 1 && r.data.results[0].location.lat === 25.0812, r);
+r = await call('GET', '/v1/geo/search?q=nowhere');
+check('a search without result is an empty list', r.status === 200 && r.data.results.length === 0, r);
+r = await call('GET', '/v1/geo/reverse?lat=500&lng=1');
+check('a wrong position is refused', r.status === 400, r);
+
 // ---- first owner account ----
 r = await call('POST', '/v1/setup', { body: { setupKey: 'wrong', email: 'owner@example.com', password: 'a-long-password' } });
 check('setup refuses a wrong key', r.status === 403, r);
@@ -75,6 +88,8 @@ const tracking = r.data.trackingToken;
 check('the order has a code and no phone number in the customer view', /^BQ-\d+$/.test(order.code) && order.customer.phone === undefined, order);
 check('stock went down by the ordered quantity', (await stockOf(owner, 'milk')) === milkBefore - 2);
 
+r = await call('POST', '/v1/orders', { body: { customer, address: { line: 'Far away', lat: 24.4539, lng: 54.3773 }, items: [{ productId: 'water', quantity: 1 }] } });
+check('an address outside the delivery area is refused', r.status === 400 && r.data.error.code === 'outside_area', r);
 r = await call('POST', '/v1/orders', { body: { customer, address, items: [{ productId: 'water', quantity: 50 }] } });
 check('an order beyond the stock is refused as a whole', r.status === 409 && r.data.error.code === 'out_of_stock', r);
 r = await call('POST', '/v1/orders', { body: { customer, address, items: [{ productId: 'water', quantity: 1 }] } });
@@ -140,6 +155,12 @@ const waterBefore = await stockOf(owner, 'water');
 r = await call('POST', `/v1/owner/orders/${small.id}/cancel`, { token: owner, body: { reason: 'Test' } });
 check('owner cancels an order', r.status === 200 && r.data.order.status === 'cancelled', r);
 check('cancelled goods are back in stock', (await stockOf(owner, 'water')) === waterBefore + 1);
+r = await call('POST', '/v1/owner/categories', { token: owner, body: { name: 'Turkish Delights' } });
+check('owner adds a category', r.status === 201 && r.data.category.id === 'turkish-delights', r);
+r = await call('POST', '/v1/owner/products', { token: owner, body: { id: 'lokum', categoryId: 'turkish-delights', name: 'Lokum', unit: '250 g', price: 1500, stock: 20 } });
+check('owner adds a product to the new category', r.status === 201 && r.data.product.level === 'ok', r);
+r = await call('GET', '/v1/catalog');
+check('customers see the new product', r.data.products.some((p) => p.id === 'lokum') && r.data.categories.length === 7, r.data.categories);
 r = await call('PATCH', '/v1/owner/products/water', { token: owner, body: { stock: 3, reorderLevel: 10 } });
 check('owner changes the stock', r.status === 200 && r.data.product.stock === 3 && r.data.product.level === 'low', r);
 r = await call('PATCH', '/v1/owner/store', { token: owner, body: { open: false } });

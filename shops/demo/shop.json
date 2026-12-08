@@ -1,0 +1,44 @@
+{
+  "$comment": "One file per shop. Everything a customer sees that differs from shop to shop lives here. Keys and passwords do NOT belong here (see shops/README.md).",
+  "id": "demo",
+  "name": "baqala Marina",
+  "shortName": "baqala",
+  "orderPrefix": "BQ",
+  "country": "AE",
+  "currency": { "code": "AED", "decimals": 2 },
+  "utcOffsetHours": 4,
+  "store": {
+    "address": "Marina Walk, Dubai Marina, Dubai",
+    "lat": 25.0805,
+    "lng": 55.1403,
+    "phone": "+971 4 000 0000"
+  },
+  "delivery": {
+    "radiusKm": 8,
+    "fee": 500,
+    "freeFrom": 3000,
+    "minutes": 30
+  },
+  "brand": {
+    "primary": "#0B6B3A",
+    "primarySoft": "#E3F3E8",
+    "heroStart": "#0D7040",
+    "heroEnd": "#095730",
+    "accent": "#C8F169",
+    "mint": "#E4F3E9",
+    "background": "#F4F6EF"
+  },
+  "apps": {
+    "customer": {
+      "name": "baqala",
+      "androidId": "ae.baqala.baqala",
+      "iosId": "ae.baqala.baqala"
+    },
+    "team": {
+      "name": "baqala Team",
+      "androidId": "ae.baqala.baqala_team",
+      "iosId": "ae.baqala.baqalaTeam"
+    },
+    "appleMerchantId": ""
+  }
+}

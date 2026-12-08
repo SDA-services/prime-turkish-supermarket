@@ -6,7 +6,8 @@
 //   /v1/staff/...                 riders and packers, after login
 //   /v1/owner/...                 the store owner (dashboard), after login
 //
-// Payments run through Stripe (see payments.js). Not in here yet: push
+// One server serves one shop; its settings come from shops/<id>/shop.json
+// (see shop.js). Payments run through Stripe (see payments.js). Not in here yet: push
 // messages, calls, live updates without polling. See backend/README.md.
 
 import {
@@ -17,6 +18,7 @@ import {
   PAYMENT, WORKABLE, applyIntent, capturePayment, cleanUpPayments, paymentsOn, refundPayment, releasePayment,
   startPayment, syncPayment, verifyWebhook,
 } from './payments.js';
+import { dayStart, distanceKm, localModifier, money, publicShop, shopOf } from './shop.js';
 
 const ACTIVE = ['packing', 'ready', 'onway', 'arrived'];
 const WORKABLE_SQL = WORKABLE.map((status) => `'${status}'`).join(', ');
@@ -184,6 +186,63 @@ async function cancelOrder(env, db, id, reason, message = 'The store cancelled t
 
 route('GET', '/v1/health', null, async () => json({ ok: true }));
 
+/** The shop's public settings: name, colours, currency, store position, delivery area. Used by the apps and the dashboard. */
+route('GET', '/v1/config', null, async ({ db, env }) => json({ shop: publicShop(shopOf(env), env, await getStore(db)) }));
+
+// ------------------------------------------------------------ address search
+// The apps never hold the Google server key: they ask this server, which asks Google.
+
+async function geoLimit(db, request) {
+  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || 'local';
+  const key = `${ip}|${new Date().toISOString().slice(0, 16)}`;
+  const row = await db
+    .prepare('INSERT INTO geo_calls (key, n) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET n = n + 1 RETURNING n')
+    .bind(key)
+    .first();
+  if (row.n > 30) throw new HttpError(429, 'too_many', 'Too many address searches. Please wait a minute.');
+}
+
+async function geocode(env, params) {
+  if (!env.GOOGLE_MAPS_SERVER_KEY) throw new HttpError(503, 'maps_off', 'Address search is not set up for this shop.');
+  const query = new URLSearchParams({ ...params, key: env.GOOGLE_MAPS_SERVER_KEY, language: 'en' });
+  const response = await fetch(`${env.GOOGLE_API_BASE || 'https://maps.googleapis.com'}/maps/api/geocode/json?${query}`);
+  const data = await response.json().catch(() => ({}));
+  if (data.status === 'ZERO_RESULTS') return [];
+  if (data.status !== 'OK') {
+    console.error('Geocoding error', data.status, data.error_message);
+    throw new HttpError(502, 'maps_error', 'The address search is not available right now.');
+  }
+  const part = (result, ...types) => result.address_components?.find((c) => types.some((t) => c.types?.includes(t)))?.long_name || '';
+  return data.results.slice(0, 5).map((result) => ({
+    label: result.formatted_address,
+    area: part(result, 'neighborhood', 'sublocality', 'sublocality_level_1', 'locality'),
+    location: { lat: result.geometry.location.lat, lng: result.geometry.location.lng },
+  }));
+}
+
+route('GET', '/v1/geo/reverse', null, async ({ db, env, request, url }) => {
+  const lat = coordinate(Number(url.searchParams.get('lat')), 'lat', 90);
+  const lng = coordinate(Number(url.searchParams.get('lng')), 'lng', 180);
+  await geoLimit(db, request);
+  const results = await geocode(env, { latlng: `${lat},${lng}` });
+  return json({ result: results[0] || null });
+});
+
+route('GET', '/v1/geo/search', null, async ({ db, env, request, url }) => {
+  const q = text(url.searchParams.get('q') || '', 'q', { max: 120 });
+  await geoLimit(db, request);
+  const shop = shopOf(env);
+  // Prefer results around the store: a box of the delivery radius.
+  const r = Math.max(shop.delivery?.radiusKm || 10, 5) / 111;
+  const { lat, lng } = shop.store;
+  const results = await geocode(env, {
+    address: q,
+    bounds: `${lat - r},${lng - r}|${lat + r},${lng + r}`,
+    ...(shop.country ? { components: `country:${shop.country}` } : {}),
+  });
+  return json({ results });
+});
+
 route('GET', '/v1/catalog', null, async ({ db }) => {
   const [store, categories, products] = await Promise.all([
     getStore(db),
@@ -223,6 +282,13 @@ route('POST', '/v1/orders', null, async ({ db, env, body }) => {
 
   const store = await getStore(db);
   if (!store.is_open) throw new HttpError(409, 'store_closed', 'The store is closed right now.');
+  const shop = shopOf(env);
+  if (lat != null && lng != null && shop.delivery?.radiusKm) {
+    const km = distanceKm(shop.store, { lat, lng });
+    if (km > shop.delivery.radiusKm) {
+      throw new HttpError(400, 'outside_area', `We deliver up to ${shop.delivery.radiusKm} km from the store. This address is ${km.toFixed(1)} km away.`);
+    }
+  }
 
   // Prices always come from the database, never from the app.
   const ids = [...wanted.keys()];
@@ -251,7 +317,7 @@ route('POST', '/v1/orders', null, async ({ db, env, body }) => {
         )
         .bind(tokenHash, customerName, customerPhone, area, address, note, lat, lng, bool(!slotStart), slotStart || null, slotEnd || null,
           subtotal, fee, subtotal + fee, env.PAYMENTS === 'stripe' ? 'pending' : 'test', time),
-      db.prepare(`UPDATE orders SET code = 'BQ-' || (2000 + id) WHERE tracking_token_hash = ?`).bind(tokenHash),
+      db.prepare(`UPDATE orders SET code = ? || '-' || (2000 + id) WHERE tracking_token_hash = ?`).bind(shopOf(env).orderPrefix || 'BQ', tokenHash),
       ...products.flatMap((p) => [
         db
           .prepare(`INSERT INTO order_items (order_id, product_id, name, unit, price, quantity) VALUES (${orderId}, ?, ?, ?, ?, ?)`)
@@ -379,9 +445,9 @@ route('POST', '/v1/staff/location', 'staff', async ({ db, session, staff, body }
   return json({ ok: true, stored: true });
 });
 
-route('GET', '/v1/staff/orders', 'staff', async ({ db, session }) => {
-  // "Today" follows Dubai time (UTC+4).
-  const dayStart = new Date(Math.floor((Date.now() + 4 * 3_600_000) / 86_400_000) * 86_400_000 - 4 * 3_600_000).toISOString();
+route('GET', '/v1/staff/orders', 'staff', async ({ db, env, session }) => {
+  // "Today" follows the shop's time zone.
+  const today = dayStart(shopOf(env));
   const orders = await all(
     db
       .prepare(
@@ -392,7 +458,7 @@ route('GET', '/v1/staff/orders', 'staff', async ({ db, session }) => {
            OR (staff_id = ?1 AND status IN ('delivered', 'returned') AND finished_at >= ?2)
          ORDER BY created_at DESC LIMIT 100`,
       )
-      .bind(session.id, dayStart),
+      .bind(session.id, today),
   );
   const shaped = [];
   for (const order of orders) shaped.push(shapeOrder(order, await getItems(db, order.id)));
@@ -587,7 +653,13 @@ route('POST', '/v1/setup', null, async ({ db, env, body }) => {
   await db.batch([
     db.prepare('INSERT INTO owners (email, name, password_hash, created_at) VALUES (?, ?, ?, ?)')
       .bind(email, text(input.name, 'name', { max: 80, required: false }), await hashPassword(password), now()),
-    ...(input.storeName ? [db.prepare('UPDATE store SET name = ?, updated_at = ? WHERE id = 1').bind(text(input.storeName, 'storeName', { max: 80 }), now())] : []),
+    // A new shop starts with the name and delivery rules of its settings file.
+    db.prepare('UPDATE store SET name = ?, free_delivery_from = ?, delivery_fee = ?, updated_at = ? WHERE id = 1').bind(
+      text(input.storeName, 'storeName', { max: 80, required: false }) || shopOf(env).name,
+      shopOf(env).delivery?.freeFrom ?? 3000,
+      shopOf(env).delivery?.fee ?? 500,
+      now(),
+    ),
   ]);
   return json({ ok: true }, 201);
 });
@@ -664,7 +736,7 @@ route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, 
   const amount = input.amount == null ? left : integer(input.amount, 'amount', { min: 1, max: 10_000_000 });
   if (amount <= 0) throw new HttpError(409, 'nothing_left', 'There is nothing left to refund.');
   await refundPayment(env, db, order, amount, reason);
-  await addMessage(db, `order:${order.id}`, 'system', `The store refunded AED ${(amount / 100).toFixed(2)}. It reaches your card in 5 to 10 working days.`).run();
+  await addMessage(db, `order:${order.id}`, 'system', `The store refunded ${money(shopOf(env), amount)}. It reaches your card in 5 to 10 working days.`).run();
   return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
@@ -696,6 +768,26 @@ const shapeProduct = (p) => ({
   id: p.id, categoryId: p.category_id, name: p.name, unit: p.unit, price: p.price, oldPrice: p.old_price,
   stock: p.stock, reorderLevel: p.reorder_level, visible: Boolean(p.visible), imageUrl: p.image_url,
   level: p.stock === 0 ? 'out' : p.stock <= p.reorder_level ? 'low' : 'ok',
+});
+
+route('GET', '/v1/owner/categories', 'owner', async ({ db }) =>
+  json({ categories: (await all(db.prepare('SELECT id, name, short_name, tint, sort FROM categories ORDER BY sort'))).map((c) => ({ id: c.id, name: c.name, shortName: c.short_name, tint: c.tint })) }));
+
+route('POST', '/v1/owner/categories', 'owner', async ({ db, body }) => {
+  const input = await body();
+  const name = text(input.name, 'name', { max: 60 });
+  const id = name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || `cat-${randomToken(4).toLowerCase()}`;
+  const tint = /^#[0-9A-Fa-f]{6}$/.test(input.tint || '') ? input.tint : '#E8EBE0';
+  try {
+    await db
+      .prepare('INSERT INTO categories (id, name, short_name, tint, sort) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM categories))')
+      .bind(id, name, text(input.shortName, 'shortName', { max: 24, required: false }) || name.slice(0, 24), tint)
+      .run();
+  } catch (error) {
+    if (String(error?.message || error).includes('UNIQUE')) throw new HttpError(409, 'exists', 'A category with this name already exists.');
+    throw error;
+  }
+  return json({ category: { id, name } }, 201);
 });
 
 route('GET', '/v1/owner/products', 'owner', async ({ db }) =>
@@ -819,13 +911,13 @@ route('POST', '/v1/owner/staff/:id/messages', 'owner', async ({ db, params, body
   return json({ messages: await getMessages(db, thread) }, 201);
 });
 
-/** Figures for the dashboard. range: today, d7 or d30 (Dubai time). */
-route('GET', '/v1/owner/kpis', 'owner', async ({ db, url }) => {
+/** Figures for the dashboard. range: today, d7 or d30 (shop time). */
+route('GET', '/v1/owner/kpis', 'owner', async ({ db, env, url }) => {
   const range = url.searchParams.get('range') || 'today';
   const days = { today: 1, d7: 7, d30: 30 }[range];
   if (!days) throw new HttpError(400, 'bad_range', '"range" must be today, d7 or d30.');
-  const dubaiMidnight = Math.floor((Date.now() + 4 * 3_600_000) / 86_400_000) * 86_400_000 - 4 * 3_600_000;
-  const since = new Date(dubaiMidnight - (days - 1) * 86_400_000).toISOString();
+  const shop = shopOf(env);
+  const since = dayStart(shop, days - 1);
 
   const [sums, byStatus, byHour, top, low] = await Promise.all([
     db
@@ -842,7 +934,7 @@ route('GET', '/v1/owner/kpis', 'owner', async ({ db, url }) => {
       .bind(since)
       .first(),
     all(db.prepare(`SELECT status, COUNT(*) AS n FROM orders WHERE status IN ('new', 'packing', 'ready', 'onway', 'arrived') GROUP BY status`)),
-    all(db.prepare(`SELECT CAST(strftime('%H', created_at, '+4 hours') AS INTEGER) AS hour, COUNT(*) AS n FROM orders WHERE created_at >= ? AND status != 'cancelled' GROUP BY hour ORDER BY hour`).bind(since)),
+    all(db.prepare(`SELECT CAST(strftime('%H', created_at, ?) AS INTEGER) AS hour, COUNT(*) AS n FROM orders WHERE created_at >= ? AND status != 'cancelled' GROUP BY hour ORDER BY hour`).bind(localModifier(shop), since)),
     all(
       db
         .prepare(
@@ -957,6 +1049,8 @@ export default {
 
   /** Every 10 minutes (see wrangler.jsonc): picks up missed payments and drops unpaid orders. */
   async scheduled(controller, env, ctx) {
+    const hourAgo = new Date(Date.now() - 3_600_000).toISOString().slice(0, 16);
+    ctx.waitUntil(env.DB.prepare('DELETE FROM geo_calls WHERE substr(key, instr(key, \'|\') + 1) < ?').bind(hourAgo).run());
     ctx.waitUntil(
       cleanUpPayments(env, env.DB, (id, reason) => cancelOrder(env, env.DB, id, reason, 'The order was not paid and has been dropped.')).then(
         (result) => console.log('Payment clean-up', JSON.stringify(result)),

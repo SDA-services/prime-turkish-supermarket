@@ -30,20 +30,24 @@ start_server() { # port state-dir log, then extra --var arguments
   local port=$1 state=$2 log=$3
   shift 3
   rm -rf "$state"
-  CI=true npx wrangler d1 migrations apply baqala --local --persist-to "$state" >/dev/null
+  CI=true npx wrangler d1 migrations apply DB --local --persist-to "$state" >/dev/null
   npx wrangler dev --port "$port" --persist-to "$state" --test-scheduled --var SETUP_KEY:local-setup-key "$@" >"$log" 2>&1 &
   PIDS+=($!)
   wait_for "http://127.0.0.1:$port/v1/health" "$log"
 }
 
+# The fake Stripe also stands in for Google's address search.
+node test/mock-stripe.mjs >/tmp/baqala-mock-stripe.log 2>&1 &
+PIDS+=($!)
+
 echo "== without payments"
-start_server 8799 .wrangler/test-state /tmp/baqala-dev.log
+start_server 8799 .wrangler/test-state /tmp/baqala-dev.log \
+  --var GOOGLE_MAPS_SERVER_KEY:maps-test-key \
+  --var GOOGLE_API_BASE:http://127.0.0.1:12111
 API_URL="http://127.0.0.1:8799" SETUP_KEY=local-setup-key node test/api.test.mjs
 
 echo
 echo "== with payments (fake Stripe)"
-node test/mock-stripe.mjs >/tmp/baqala-mock-stripe.log 2>&1 &
-PIDS+=($!)
 start_server 8798 .wrangler/test-state-payments /tmp/baqala-dev-payments.log \
   --var PAYMENTS:stripe \
   --var STRIPE_SECRET_KEY:sk_test_local \
