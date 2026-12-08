@@ -8,6 +8,11 @@
 #               CLOUDFLARE_ACCOUNT_ID  id of the Cloudflare account
 #               SETUP_KEY              any long random text; needed once to
 #                                      create the store owner's login
+#             Payments through Stripe (optional; without them orders are test orders):
+#               STRIPE_SECRET_KEY        secret key, sk_test_... (test) or the shop's live key later
+#               STRIPE_PUBLISHABLE_KEY   public key, pk_test_... (may also be a repository variable)
+#               STRIPE_WEBHOOK_SECRET    optional, whsec_... of a webhook to <server>/v1/stripe/webhook
+#             A live key only works after the variable ALLOW_LIVE_PAYMENTS is set to "yes".
 name: Server
 
 on:
@@ -53,6 +58,10 @@ jobs:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       SETUP_KEY: ${{ secrets.SETUP_KEY }}
+      STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+      STRIPE_PUBLISHABLE_KEY: ${{ vars.STRIPE_PUBLISHABLE_KEY || secrets.STRIPE_PUBLISHABLE_KEY }}
+      STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+      ALLOW_LIVE_PAYMENTS: ${{ vars.ALLOW_LIVE_PAYMENTS }}
     steps:
       - name: Check that the Cloudflare secrets exist
         id: ready
@@ -85,3 +94,17 @@ jobs:
       - name: Store the setup key
         if: steps.ready.outputs.ok == 'true' && env.SETUP_KEY != ''
         run: echo "$SETUP_KEY" | npx wrangler secret put SETUP_KEY -c wrangler.deploy.json
+      - name: Store the Stripe keys
+        if: steps.ready.outputs.ok == 'true' && env.STRIPE_SECRET_KEY != ''
+        run: |
+          echo "$STRIPE_SECRET_KEY" | npx wrangler secret put STRIPE_SECRET_KEY -c wrangler.deploy.json
+          if [ -n "$STRIPE_WEBHOOK_SECRET" ]; then
+            echo "$STRIPE_WEBHOOK_SECRET" | npx wrangler secret put STRIPE_WEBHOOK_SECRET -c wrangler.deploy.json
+          fi
+          if [ "$ALLOW_LIVE_PAYMENTS" = "yes" ]; then
+            echo "yes" | npx wrangler secret put ALLOW_LIVE_PAYMENTS -c wrangler.deploy.json
+          fi
+      - name: Show the server address
+        if: steps.ready.outputs.ok == 'true'
+        run: |
+          echo "::notice::The server is published. Its address is shown in the 'Publish the server' step (https://baqala-api.<account>.workers.dev). Set it as the repository variable API_URL so the apps use it."

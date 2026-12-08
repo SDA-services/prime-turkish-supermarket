@@ -1,16 +1,54 @@
 #!/usr/bin/env bash
-# Starts the server locally with an empty test database, runs the checks, stops it.
+# Starts the server locally with empty test databases, runs the checks, stops it.
+#   1. without payments (test orders)
+#   2. with payments, against a fake Stripe (test/mock-stripe.mjs)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-PORT=8799
-STATE=.wrangler/test-state
-rm -rf "$STATE"
-CI=true npx wrangler d1 migrations apply baqala --local --persist-to "$STATE" >/dev/null
-npx wrangler dev --port "$PORT" --persist-to "$STATE" --var SETUP_KEY:local-setup-key >/tmp/baqala-dev.log 2>&1 &
-SERVER=$!
-trap 'kill "$SERVER" 2>/dev/null || true' EXIT
-for _ in $(seq 1 60); do
-  if curl -fsS "http://127.0.0.1:$PORT/v1/health" >/dev/null 2>&1; then break; fi
-  sleep 1
-done
-API_URL="http://127.0.0.1:$PORT" SETUP_KEY=local-setup-key node test/api.test.mjs
+# Local addresses must not go through a proxy.
+export NO_PROXY="127.0.0.1,localhost${NO_PROXY:+,$NO_PROXY}"
+export no_proxy="$NO_PROXY"
+PIDS=()
+stop_all() {
+  # npx starts wrangler, wrangler starts workerd: stop the whole tree.
+  for pid in "${PIDS[@]}"; do pkill -TERM -P "$pid" 2>/dev/null || true; done
+  for pid in "${PIDS[@]}"; do pkill -TERM -f "wrangler dev --port" 2>/dev/null || true; kill "$pid" 2>/dev/null || true; done
+  pkill -TERM -f "$(pwd)/node_modules/@cloudflare/workerd" 2>/dev/null || true
+}
+trap stop_all EXIT
+
+wait_for() {
+  for _ in $(seq 1 60); do
+    if curl -fsS "$1" >/dev/null 2>&1; then return 0; fi
+    sleep 1
+  done
+  echo "Server at $1 did not start. Log:" >&2
+  tail -n 40 "$2" >&2
+  return 1
+}
+
+start_server() { # port state-dir log, then extra --var arguments
+  local port=$1 state=$2 log=$3
+  shift 3
+  rm -rf "$state"
+  CI=true npx wrangler d1 migrations apply baqala --local --persist-to "$state" >/dev/null
+  npx wrangler dev --port "$port" --persist-to "$state" --test-scheduled --var SETUP_KEY:local-setup-key "$@" >"$log" 2>&1 &
+  PIDS+=($!)
+  wait_for "http://127.0.0.1:$port/v1/health" "$log"
+}
+
+echo "== without payments"
+start_server 8799 .wrangler/test-state /tmp/baqala-dev.log
+API_URL="http://127.0.0.1:8799" SETUP_KEY=local-setup-key node test/api.test.mjs
+
+echo
+echo "== with payments (fake Stripe)"
+node test/mock-stripe.mjs >/tmp/baqala-mock-stripe.log 2>&1 &
+PIDS+=($!)
+start_server 8798 .wrangler/test-state-payments /tmp/baqala-dev-payments.log \
+  --var PAYMENTS:stripe \
+  --var STRIPE_SECRET_KEY:sk_test_local \
+  --var STRIPE_PUBLISHABLE_KEY:pk_test_local \
+  --var STRIPE_WEBHOOK_SECRET:whsec_test_local \
+  --var STRIPE_API_BASE:http://127.0.0.1:12111 \
+  --var PENDING_TIMEOUT_MINUTES:0
+API_URL="http://127.0.0.1:8798" node test/payments.test.mjs

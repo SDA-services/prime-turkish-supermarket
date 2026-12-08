@@ -19,7 +19,14 @@
     // "*" allows any; set the dashboard address before going live.
     "ALLOWED_ORIGINS": "*",
     // "off": orders are accepted as test orders without payment.
-    // Becomes "stripe" once Stripe is connected.
-    "PAYMENTS": "off"
-  }
+    // "stripe": customers pay through Stripe (needs STRIPE_SECRET_KEY as a secret).
+    // The publish workflow switches this on when the Stripe secrets exist.
+    "PAYMENTS": "off",
+    // Public Stripe key for the app (pk_test_... or pk_live_...).
+    "STRIPE_PUBLISHABLE_KEY": "",
+    // Unpaid orders are dropped after this many minutes and their stock freed.
+    "PENDING_TIMEOUT_MINUTES": "30"
+  },
+  // Every 10 minutes: pick up missed payments, drop unpaid orders.
+  "triggers": { "crons": ["*/10 * * * *"] }
 }

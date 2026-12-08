@@ -6,15 +6,20 @@
 //   /v1/staff/...                 riders and packers, after login
 //   /v1/owner/...                 the store owner (dashboard), after login
 //
-// Not in here yet: payments (Stripe), push messages, calls, live updates
-// without polling. See backend/README.md.
+// Payments run through Stripe (see payments.js). Not in here yet: push
+// messages, calls, live updates without polling. See backend/README.md.
 
 import {
   HttpError, checkLogin, coordinate, createSession, hashPassword, integer, json, now,
   randomToken, readBody, readablePassword, sessionFrom, sha256, text,
 } from './lib.js';
+import {
+  PAYMENT, WORKABLE, applyIntent, capturePayment, cleanUpPayments, paymentsOn, refundPayment, releasePayment,
+  startPayment, syncPayment, verifyWebhook,
+} from './payments.js';
 
 const ACTIVE = ['packing', 'ready', 'onway', 'arrived'];
+const WORKABLE_SQL = WORKABLE.map((status) => `'${status}'`).join(', ');
 const routes = [];
 
 /** Registers a route. `role` is null (open), 'staff' or 'owner'. */
@@ -62,6 +67,13 @@ function shapeOrder(order, items, { forCustomer = false } = {}) {
     deliveryFee: order.delivery_fee,
     total: order.total,
     paymentStatus: order.payment_status,
+    payment: {
+      status: order.payment_status,
+      method: order.payment_method,
+      authorized: order.amount_authorized,
+      charged: order.amount_captured,
+      refunded: order.amount_refunded,
+    },
     problem: order.problem,
     handover: order.handover,
     times: {
@@ -145,6 +157,27 @@ async function ownOrder(db, id, staffId) {
   const order = await getOrder(db, id);
   if (order.staff_id !== staffId) throw new HttpError(403, 'not_yours', 'This order belongs to someone else.');
   return order;
+}
+
+/**
+ * Cancels an order that is not on the way yet: puts the goods back on the
+ * shelf and gives back the reserved amount. A charged amount is refunded.
+ */
+async function cancelOrder(env, db, id, reason, message = 'The store cancelled this order. You will not be charged.') {
+  const result = await db
+    .prepare(`UPDATE orders SET status = 'cancelled', problem = ?, finished_at = ? WHERE id = ? AND status IN ('new', 'packing', 'ready')`)
+    .bind(reason, now(), id)
+    .run();
+  if (!result.meta.changes) throw new HttpError(409, 'wrong_status', 'This order can no longer be cancelled.');
+  await db.batch([...restockStatements(db, await getItems(db, id)), addMessage(db, `order:${id}`, 'system', message)]);
+  let order = await getOrder(db, id);
+  if (order.payment_status === PAYMENT.authorized || order.payment_status === PAYMENT.pending) {
+    order = await releasePayment(env, db, order);
+  } else if (order.payment_status === PAYMENT.paid || order.payment_status === PAYMENT.partiallyRefunded) {
+    const left = order.amount_captured - order.amount_refunded;
+    if (left > 0) await refundPayment(env, db, order, left, reason);
+  }
+  return getOrder(db, id);
 }
 
 // ---------------------------------------------------------------- customers
@@ -234,8 +267,18 @@ route('POST', '/v1/orders', null, async ({ db, env, body }) => {
   }
 
   const order = await db.prepare('SELECT * FROM orders WHERE tracking_token_hash = ?').bind(tokenHash).first();
+  let payment = null;
+  if (paymentsOn(env)) {
+    try {
+      payment = await startPayment(env, db, order);
+    } catch (error) {
+      // Without a payment the order cannot go ahead: free the stock again.
+      await cancelOrder(env, db, order.id, 'Payment could not be started', 'The payment could not be started. Nothing was charged.').catch(() => null);
+      throw error;
+    }
+  }
   // The token is shown once. The app keeps it to follow the order.
-  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }), trackingToken: token }, 201);
+  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }), trackingToken: token, payment }, 201);
 });
 
 /** Opens an order for the customer who holds its tracking token. */
@@ -262,6 +305,24 @@ route('GET', '/v1/orders/:id', null, async ({ db, params, request, url }) => {
     };
   }
   return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }), rider });
+});
+
+/** The app reports that the payment sheet finished. The server asks Stripe what really happened. */
+route('POST', '/v1/orders/:id/payment', null, async ({ db, env, params, request, url }) => {
+  let order = await trackedOrder(db, params.id, request, url);
+  if (paymentsOn(env) && order.payment_status === PAYMENT.pending) order = await syncPayment(env, db, order);
+  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }) });
+});
+
+/** The customer closed the payment sheet without paying: the order is dropped and its stock freed. */
+route('POST', '/v1/orders/:id/abandon', null, async ({ db, env, params, request, url }) => {
+  let order = await trackedOrder(db, params.id, request, url);
+  if (paymentsOn(env)) order = await syncPayment(env, db, order);
+  if (order.payment_status !== PAYMENT.pending && order.payment_status !== PAYMENT.failed) {
+    throw new HttpError(409, 'already_paid', 'This order is already paid.');
+  }
+  order = await cancelOrder(env, db, order.id, 'Not paid', 'The order was not paid and has been dropped.');
+  return json({ order: shapeOrder(order, await getItems(db, order.id), { forCustomer: true }) });
 });
 
 route('GET', '/v1/orders/:id/messages', null, async ({ db, params, request, url }) => {
@@ -325,7 +386,7 @@ route('GET', '/v1/staff/orders', 'staff', async ({ db, session }) => {
     db
       .prepare(
         `SELECT * FROM orders WHERE
-           (status = 'new' AND (staff_id IS NULL OR staff_id = ?1)
+           (status = 'new' AND (staff_id IS NULL OR staff_id = ?1) AND payment_status IN (${WORKABLE_SQL})
               AND id NOT IN (SELECT order_id FROM order_declines WHERE staff_id = ?1))
            OR (staff_id = ?1 AND status IN ('packing', 'ready', 'onway', 'arrived'))
            OR (staff_id = ?1 AND status IN ('delivered', 'returned') AND finished_at >= ?2)
@@ -343,6 +404,7 @@ route('GET', '/v1/staff/orders/:id', 'staff', async ({ db, session, params }) =>
   if (order.staff_id !== session.id && !(order.status === 'new' && order.staff_id == null)) {
     throw new HttpError(403, 'not_yours', 'This order belongs to someone else.');
   }
+  if (!WORKABLE.includes(order.payment_status)) throw new HttpError(404, 'not_found', 'This order does not exist.');
   return json({ order: shapeOrder(order, await getItems(db, order.id)) });
 });
 
@@ -350,7 +412,10 @@ route('POST', '/v1/staff/orders/:id/confirm', 'staff', async ({ db, session, par
   const order = await getOrder(db, params.id);
   // Whoever confirms first gets the order.
   const result = await db
-    .prepare(`UPDATE orders SET status = 'packing', staff_id = ?1, confirmed_at = ?2 WHERE id = ?3 AND status = 'new' AND (staff_id IS NULL OR staff_id = ?1)`)
+    .prepare(
+      `UPDATE orders SET status = 'packing', staff_id = ?1, confirmed_at = ?2
+       WHERE id = ?3 AND status = 'new' AND (staff_id IS NULL OR staff_id = ?1) AND payment_status IN (${WORKABLE_SQL})`,
+    )
     .bind(session.id, now(), order.id)
     .run();
   if (!result.meta.changes) throw new HttpError(409, 'taken', 'Someone else already took this order.');
@@ -418,10 +483,13 @@ route('POST', '/v1/staff/orders/:id/items/:productId', 'staff', async ({ db, ses
   return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/staff/orders/:id/packed', 'staff', async ({ db, session, params }) => {
+route('POST', '/v1/staff/orders/:id/packed', 'staff', async ({ db, env, session, params }) => {
   const order = await ownOrder(db, params.id, session.id);
   const open = await db.prepare(`SELECT COUNT(*) AS n FROM order_items WHERE order_id = ? AND state = 'open'`).bind(order.id).first();
   if (open.n) throw new HttpError(409, 'items_open', 'Tick every item first, or mark it as not available.');
+  if (order.status !== 'packing') throw new HttpError(409, 'wrong_status', 'The order is not in the right state for this step.');
+  // Now the real amount is known: charge it. Fails without moving the order on.
+  if (paymentsOn(env)) await capturePayment(env, db, order);
   await advance(db, order, session.id, ['packing'], 'ready', { packed_at: now() });
   return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
 });
@@ -572,7 +640,32 @@ route('GET', '/v1/owner/orders', 'owner', async ({ db, url }) => {
 
 route('GET', '/v1/owner/orders/:id', 'owner', async ({ db, params }) => {
   const order = await getOrder(db, params.id);
-  return json({ order: shapeOrder(order, await getItems(db, order.id)), messages: await getMessages(db, `order:${order.id}`) });
+  const refunds = await all(db.prepare('SELECT amount, reason, status, created_at FROM refunds WHERE order_id = ? ORDER BY id').bind(order.id));
+  return json({
+    order: shapeOrder(order, await getItems(db, order.id)),
+    messages: await getMessages(db, `order:${order.id}`),
+    refunds: refunds.map((r) => ({ amount: r.amount, reason: r.reason, status: r.status, at: r.created_at })),
+  });
+});
+
+/** Asks Stripe for the current state of the payment, e.g. after a change in the Stripe dashboard. */
+route('POST', '/v1/owner/orders/:id/payment/sync', 'owner', async ({ db, env, params }) => {
+  let order = await getOrder(db, params.id);
+  if (paymentsOn(env)) order = await syncPayment(env, db, order);
+  return json({ order: shapeOrder(order, await getItems(db, order.id)) });
+});
+
+/** Refund after the charge: all that is left, or a part. Amount in fils. */
+route('POST', '/v1/owner/orders/:id/refund', 'owner', async ({ db, env, params, body }) => {
+  const input = await body();
+  const order = await getOrder(db, params.id);
+  const reason = text(input.reason, 'reason', { max: 200 });
+  const left = order.amount_captured - order.amount_refunded;
+  const amount = input.amount == null ? left : integer(input.amount, 'amount', { min: 1, max: 10_000_000 });
+  if (amount <= 0) throw new HttpError(409, 'nothing_left', 'There is nothing left to refund.');
+  await refundPayment(env, db, order, amount, reason);
+  await addMessage(db, `order:${order.id}`, 'system', `The store refunded AED ${(amount / 100).toFixed(2)}. It reaches your card in 5 to 10 working days.`).run();
+  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
 route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ db, params, body }) => {
@@ -593,19 +686,10 @@ route('POST', '/v1/owner/orders/:id/assign', 'owner', async ({ db, params, body 
   return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
 });
 
-route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, params, body }) => {
-  const order = await getOrder(db, params.id);
+route('POST', '/v1/owner/orders/:id/cancel', 'owner', async ({ db, env, params, body }) => {
   const reason = text((await body()).reason, 'reason', { max: 200, required: false }) || 'Cancelled by the store';
-  const result = await db
-    .prepare(`UPDATE orders SET status = 'cancelled', problem = ?, finished_at = ? WHERE id = ? AND status IN ('new', 'packing', 'ready')`)
-    .bind(reason, now(), order.id)
-    .run();
-  if (!result.meta.changes) throw new HttpError(409, 'wrong_status', 'This order can no longer be cancelled.');
-  await db.batch([
-    ...restockStatements(db, await getItems(db, order.id)),
-    addMessage(db, `order:${order.id}`, 'system', 'The store cancelled this order. You will not be charged.'),
-  ]);
-  return json({ order: shapeOrder(await getOrder(db, order.id), await getItems(db, order.id)) });
+  const order = await cancelOrder(env, db, (await getOrder(db, params.id)).id, reason);
+  return json({ order: shapeOrder(order, await getItems(db, order.id)) });
 });
 
 const shapeProduct = (p) => ({
@@ -749,10 +833,11 @@ route('GET', '/v1/owner/kpis', 'owner', async ({ db, url }) => {
         `SELECT COUNT(*) AS orders,
                 SUM(status = 'cancelled') AS cancelled,
                 SUM(status IN ('delivered')) AS delivered,
-                COALESCE(SUM(CASE WHEN status = 'delivered' THEN total END), 0) AS revenue,
+                COALESCE(SUM(CASE WHEN status = 'delivered' THEN total - amount_refunded END), 0) AS revenue,
+                COALESCE(SUM(amount_refunded), 0) AS refunded,
                 AVG(CASE WHEN status = 'delivered' AND deliver_now = 1
                          THEN (julianday(finished_at) - julianday(created_at)) * 1440 END) AS delivery_minutes
-         FROM orders WHERE created_at >= ?`,
+         FROM orders WHERE created_at >= ? AND payment_status IN (${WORKABLE_SQL}, 'released')`,
       )
       .bind(since)
       .first(),
@@ -779,6 +864,7 @@ route('GET', '/v1/owner/kpis', 'owner', async ({ db, url }) => {
     delivered,
     cancelled: sums.cancelled || 0,
     revenue: sums.revenue,
+    refunded: sums.refunded,
     averageBasket: delivered ? Math.round(sums.revenue / delivered) : 0,
     averageDeliveryMinutes: sums.delivery_minutes == null ? null : Math.round(sums.delivery_minutes),
     openNow: Object.fromEntries(byStatus.map((row) => [row.status, row.n])),
@@ -786,6 +872,23 @@ route('GET', '/v1/owner/kpis', 'owner', async ({ db, url }) => {
     topProducts: top,
     stock: { out: low.out || 0, low: low.low || 0 },
   });
+});
+
+// ------------------------------------------------------------------ Stripe
+
+/** Stripe reports payment changes here. Only works when STRIPE_WEBHOOK_SECRET is set. */
+route('POST', '/v1/stripe/webhook', null, async ({ db, env, request }) => {
+  const event = await verifyWebhook(env, request);
+  const object = event.data?.object || {};
+  const intentId = object.object === 'payment_intent' ? object.id : object.payment_intent;
+  if (intentId) {
+    const order = await db.prepare('SELECT * FROM orders WHERE payment_intent_id = ?').bind(intentId).first();
+    if (order) {
+      if (object.object === 'payment_intent') await applyIntent(db, order, object);
+      else await syncPayment(env, db, order);
+    }
+  }
+  return json({ received: true });
 });
 
 // ------------------------------------------------------------------ plumbing
@@ -850,5 +953,14 @@ export default {
     const headers = new Headers(response.headers);
     for (const [name, value] of Object.entries(corsHeaders(request, env))) headers.set(name, value);
     return new Response(response.body, { status: response.status, headers });
+  },
+
+  /** Every 10 minutes (see wrangler.jsonc): picks up missed payments and drops unpaid orders. */
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(
+      cleanUpPayments(env, env.DB, (id, reason) => cancelOrder(env, env.DB, id, reason, 'The order was not paid and has been dropped.')).then(
+        (result) => console.log('Payment clean-up', JSON.stringify(result)),
+      ),
+    );
   },
 };
