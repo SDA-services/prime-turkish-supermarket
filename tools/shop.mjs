@@ -107,9 +107,9 @@ function dartDefines(shop, app) {
     GOOGLE_SERVER_CLIENT_ID: shop.login?.googleServerClientId || '',
     GOOGLE_IOS_CLIENT_ID: shop.login?.googleIosClientId || '',
     PRIVACY_WEEKS: String(shop.privacy?.retentionWeeks ?? 8),
-    TEXT_WELCOME_TITLE: shop.ui?.texts?.welcomeTitle || '',
-    TEXT_WELCOME: shop.ui?.texts?.welcomeText || '',
-    TEXT_TAGLINE: shop.ui?.texts?.tagline || '',
+    TEXT_WELCOME_TITLE: encodeURIComponent(shop.ui?.texts?.welcomeTitle || ''),
+    TEXT_WELCOME: encodeURIComponent(shop.ui?.texts?.welcomeText || ''),
+    TEXT_TAGLINE: encodeURIComponent(shop.ui?.texts?.tagline || ''),
   };
 }
 

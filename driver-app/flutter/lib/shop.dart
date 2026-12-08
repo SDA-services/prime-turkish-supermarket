@@ -31,9 +31,11 @@ class Shop {
   static const int privacyWeeks = int.fromEnvironment('PRIVACY_WEEKS', defaultValue: 8);
 
   /// Texts of the shop ("ui.texts" in shop.json). Empty: the app's own wording.
-  static const String welcomeTitle = String.fromEnvironment('TEXT_WELCOME_TITLE');
-  static const String welcomeText = String.fromEnvironment('TEXT_WELCOME');
-  static const String tagline = String.fromEnvironment('TEXT_TAGLINE');
+  // Texts come URL-encoded (tools/shop.mjs): line breaks and commas in a
+  // build setting can break the Android build.
+  static final String welcomeTitle = Uri.decodeComponent(const String.fromEnvironment('TEXT_WELCOME_TITLE'));
+  static final String welcomeText = Uri.decodeComponent(const String.fromEnvironment('TEXT_WELCOME'));
+  static final String tagline = Uri.decodeComponent(const String.fromEnvironment('TEXT_TAGLINE'));
 
   /// Google Maps key of this app. Without it the apps show a drawn map.
   static const String mapsKey = String.fromEnvironment('MAPS_API_KEY');
