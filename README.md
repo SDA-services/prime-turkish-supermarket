@@ -7,9 +7,9 @@ Lebensmittel-Lieferung in Dubai, in drei zusammengehörigen Teilen. In den Entw�
 | 1. Kunden-App | Kunden, iPhone und Android | `customer-app/` | Flutter-App läuft: wird auf GitHub geprüft und gebaut, Android-Testdatei vorhanden. Beispieldaten. |
 | 2. Fahrer-App | Fahrer und Ladenmitarbeiter | `driver-app/` | Flutter-App geschrieben, wird im selben Build geprüft und gebaut. Beispieldaten. |
 | 3. Laden-Dashboard | Ladenbesitzer, nur PC | `store-dashboard/` | Klick-Prototyp fertig. Echte Web-App fehlt noch. |
-| 4. Server | alle drei Teile | `backend/` | Erste Version: Datenbank und Schnittstellen, lokal getestet. Noch nicht veröffentlicht. |
+| 4. Server | alle drei Teile | `backend/` | Erste Version mit Bezahlen über Stripe (Testmodus), lokal getestet. Noch nicht veröffentlicht. |
 
-Die Apps zeigen bisher **Beispieldaten** und sind noch **nicht mit dem Server verbunden**: Es wird nichts gespeichert und nichts abgebucht. Anmeldung, Karte, Bezahlen, Anrufe und Push-Nachrichten sind Platzhalter.
+Ohne die Variable `API_URL` zeigen die Apps **Beispieldaten**. Mit ihr bestellt die Kunden-App beim Server und bezahlt über Stripe; Fahrer-App und Dashboard sind noch nicht mit dem Server verbunden. Anmeldung, Karte, Anrufe und Push-Nachrichten sind Platzhalter.
 
 ## Android-Testversionen
 

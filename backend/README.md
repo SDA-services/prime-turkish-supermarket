@@ -6,9 +6,10 @@ Läuft auf Cloudflare Workers, die Daten liegen in einer D1-Datenbank.
 
 ## Stand
 
-Erste Version. Sie ist lokal getestet (`npm test`, 46 Prüfungen über eine ganze
-Bestellung hinweg), aber **noch nicht veröffentlicht** und **noch nicht mit den
-Apps verbunden**.
+Erste Version. Sie ist lokal getestet (`npm test`: 46 Prüfungen über eine ganze
+Bestellung, 39 Prüfungen zum Bezahlen), aber **noch nicht veröffentlicht**.
+Die Kunden-App kann sich verbinden (Variable `API_URL`), Fahrer-App und
+Dashboard noch nicht.
 
 Enthalten:
 
@@ -26,13 +27,48 @@ Enthalten:
 - Sicherheit: Passwörter nur als Hash, Sperre nach fünf falschen Passwörtern,
   gesperrte Konten fliegen sofort raus, Fahrer sehen nur eigene Bestellungen
 
+- Bezahlen über Stripe (siehe unten)
+
 Noch nicht enthalten:
 
-- Bezahlen (Stripe): Bestellungen gelten bis dahin als Testbestellungen
 - Kundenkonten (Anmelden mit Apple / Google)
 - Push-Nachrichten und Anrufe
 - Live-Aktualisierung ohne Nachfragen: Die Apps müssen bisher alle paar
   Sekunden neu abfragen
+
+## Bezahlen (Stripe)
+
+Ablauf:
+
+1. Kunde bestellt: Der Server legt die Bestellung an, reserviert den Bestand
+   und lässt Stripe den Betrag auf der Karte **reservieren** (noch nicht abbuchen).
+2. In der App öffnet sich Stripes Zahlfenster: Karte, Google Pay, Apple Pay.
+3. Der Server fragt bei Stripe nach, ob bezahlt wurde. Erst dann sehen die
+   Fahrer die Bestellung.
+4. Fahrer drückt „Gepackt“: Der **tatsächliche Betrag** wird abgebucht, also
+   ohne gestrichene Artikel. Den Rest gibt Stripe von selbst frei.
+5. Storno vor dem Packen gibt die Reservierung frei; nach dem Packen wird erstattet.
+6. Nach der Abbuchung erstattet nur der Ladenbesitzer, ganz oder teilweise,
+   mit Grund (`POST /v1/owner/orders/:id/refund`).
+7. Nicht bezahlte Bestellungen verfallen nach 30 Minuten, ihr Bestand wird frei
+   (Zeitplan alle 10 Minuten).
+
+Einstellungen (GitHub → Settings → Secrets and variables → Actions):
+
+| Name | Art | Inhalt |
+|---|---|---|
+| `STRIPE_SECRET_KEY` | Secret | geheimer Schlüssel, `sk_test_…` zum Testen |
+| `STRIPE_PUBLISHABLE_KEY` | Variable oder Secret | öffentlicher Schlüssel, `pk_test_…` |
+| `STRIPE_WEBHOOK_SECRET` | Secret, optional | `whsec_…` eines Webhooks auf `<Server>/v1/stripe/webhook` |
+| `ALLOW_LIVE_PAYMENTS` | Variable | erst `yes`, wenn echte Zahlungen gewollt sind |
+
+Ohne `STRIPE_SECRET_KEY` läuft der Server weiter mit Testbestellungen ohne
+Zahlung. Ein Live-Schlüssel (`sk_live_…`) wird abgelehnt, solange
+`ALLOW_LIVE_PAYMENTS` nicht `yes` ist. Für den echten Betrieb werden nur die
+Schlüssel gegen die aus dem Stripe-Konto des Ladens getauscht.
+
+Geprüft wird der Ablauf mit einem nachgebauten Stripe (`test/mock-stripe.mjs`,
+39 Prüfungen). Gegen das echte Stripe-Testkonto lief er noch nicht.
 
 ## Veröffentlichen
 
@@ -71,6 +107,8 @@ Fehler haben die Form `{"error": {"code": "...", "message": "..."}}`.
 | Kunde | `GET /v1/catalog` | Laden, Kategorien, Produkte |
 | Kunde | `POST /v1/orders` | Bestellung anlegen, liefert `trackingToken` |
 | Kunde | `GET /v1/orders/:id` | Status und Fahrer-Standort (Header `x-tracking-token`) |
+| Kunde | `POST /v1/orders/:id/payment` | nach dem Zahlfenster: Zahlung bei Stripe prüfen |
+| Kunde | `POST /v1/orders/:id/abandon` | Zahlfenster abgebrochen: Bestellung verwerfen |
 | Kunde | `GET`/`POST /v1/orders/:id/messages` | Chat mit dem Fahrer |
 | Team | `POST /v1/staff/login`, `/logout` | Anmelden mit Mitarbeiter-ID |
 | Team | `GET`/`PATCH /v1/staff/me` | Profil, online, Standort teilen, Anrufe |
@@ -83,11 +121,14 @@ Fehler haben die Form `{"error": {"code": "...", "message": "..."}}`.
 | Laden | `POST /v1/owner/login`, `/logout` | Anmelden im Dashboard |
 | Laden | `GET`/`PATCH /v1/owner/store` | Laden offen/zu, Liefergebühr |
 | Laden | `GET /v1/owner/orders`, `/orders/:id` | Bestellungen |
-| Laden | `POST /v1/owner/orders/:id/assign`, `/cancel` | Fahrer zuweisen, stornieren |
+| Laden | `POST /v1/owner/orders/:id/assign`, `/cancel` | Fahrer zuweisen, stornieren (gibt Reservierung frei bzw. erstattet) |
+| Laden | `POST /v1/owner/orders/:id/refund` | erstatten: `amount` in Fils (leer = Rest), `reason` |
+| Laden | `POST /v1/owner/orders/:id/payment/sync` | Zahlungsstand bei Stripe neu abfragen |
+| Stripe | `POST /v1/stripe/webhook` | Zahlungsmeldungen von Stripe (mit Signaturprüfung) |
 | Laden | `GET`/`POST /v1/owner/products`, `PATCH /products/:id` | Bestand und Produkte |
 | Laden | `GET`/`POST /v1/owner/staff`, `PATCH /staff/:id`, `POST /staff/:id/reset-password` | Team-Konten |
 | Laden | `GET`/`POST /v1/owner/staff/:id/messages` | Chat mit einem Fahrer |
 | Laden | `GET /v1/owner/kpis?range=today\|d7\|d30` | Kennzahlen |
 
-Die Geschäftslogik steht in `src/index.js`, Passwörter und Anmeldung in
-`src/lib.js`, die Tabellen in `migrations/`.
+Die Geschäftslogik steht in `src/index.js`, das Bezahlen in `src/payments.js`,
+Passwörter und Anmeldung in `src/lib.js`, die Tabellen in `migrations/`.
