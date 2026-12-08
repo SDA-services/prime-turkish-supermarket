@@ -1,10 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'api.dart';
 import 'cart.dart';
 import 'screens/welcome_screen.dart';
+import 'server.dart';
+import 'shop.dart';
 import 'theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Server.init();
+  // The shop's real products; the sample catalogue stays when the server cannot be reached.
+  await loadCatalog().timeout(const Duration(seconds: 6), onTimeout: () => false);
   runApp(const BaqalaApp());
 }
 
@@ -29,7 +36,7 @@ class _BaqalaAppState extends State<BaqalaApp> {
     return AppScope(
       cart: _cart,
       child: MaterialApp(
-        title: 'baqala',
+        title: Shop.appName,
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

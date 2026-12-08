@@ -5,7 +5,8 @@ import '../data.dart';
 import '../team.dart';
 import '../theme.dart';
 import '../widgets/controls.dart';
-import '../widgets/map_placeholder.dart';
+import '../widgets/order_map.dart';
+import '../widgets/product_image.dart';
 import '../widgets/sheets.dart';
 import 'chat_screen.dart';
 
@@ -121,7 +122,7 @@ class _OrderScreenState extends State<OrderScreen> {
           const SizedBox(height: 12),
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
-            child: const SizedBox(height: 150, child: MapPlaceholder()),
+            child: SizedBox(height: 150, child: OrderMap(order: order)),
           ),
           problem,
         ];
@@ -133,22 +134,30 @@ class _OrderScreenState extends State<OrderScreen> {
               height: 190,
               child: Stack(
                 children: [
-                  const Positioned.fill(child: MapPlaceholder(showRoute: true)),
+                  Positioned.fill(child: OrderMap(order: order, showRoute: true)),
                   Positioned(
                     left: 10,
                     bottom: 10,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                       decoration: BoxDecoration(color: AppColors.white, borderRadius: BorderRadius.circular(14)),
-                      child: Text('${order.distance} · about 8 min', style: body(13, weight: FontWeight.w600)),
+                      child: Text(order.distance.isEmpty ? order.area : '${order.distance} from the store', style: body(13, weight: FontWeight.w600)),
                     ),
                   ),
                   Positioned(
                     right: 10,
                     bottom: 10,
                     child: Pressable(
-                      // Stand-in: the real app opens Google Maps or Apple Maps with the address.
-                      onTap: () => team.say('Opens the route in your maps app'),
+                      // Opens Google Maps (or the phone's maps app) with the route.
+                      onTap: () async {
+                        if (!team.live) {
+                          team.say('Opens the route in your maps app');
+                          return;
+                        }
+                        if (!await openNavigation(order)) {
+                          team.say('No maps app found on this phone');
+                        }
+                      },
                       label: 'Navigate',
                       child: Container(
                         height: 44,
@@ -719,7 +728,7 @@ class _ItemRow extends StatelessWidget {
               label: '${product.name} packed',
               onTap: () => team.togglePacked(order, item.productId),
             ),
-          Image.asset(shown.image, width: 52, height: 52, fit: BoxFit.contain, excludeFromSemantics: true),
+          ProductImage(shown),
           const SizedBox(width: 10),
           Expanded(
             child: Column(

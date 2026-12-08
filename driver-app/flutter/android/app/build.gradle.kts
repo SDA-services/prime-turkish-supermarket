@@ -1,7 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// White label: the shop's app id, name and Google Maps key come from
+// shop.properties, written by tools/shop.mjs. Without it: the demo shop.
+val shop = Properties().apply {
+    val file = file("shop.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -15,8 +24,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "ae.baqala.baqala_team"
+        applicationId = shop.getProperty("applicationId", "ae.baqala.baqala_team")
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -27,6 +35,10 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appName"] = shop.getProperty("appName", "baqala Team")
+        manifestPlaceholders["mapsApiKey"] = shop.getProperty("mapsApiKey", "")
+        // Demo builds may talk to a server on the local network over plain http.
+        manifestPlaceholders["cleartext"] = shop.getProperty("cleartext", "false")
     }
 
     buildTypes {

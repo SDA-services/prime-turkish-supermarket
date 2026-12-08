@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../server.dart';
+import '../shop.dart';
 import '../team.dart';
 import '../theme.dart';
 import '../widgets/controls.dart';
+import '../widgets/server_dialog.dart';
 
 /// Login with the staff ID and password the store owner created in the
 /// dashboard. There is no sign-up and no password reset in this app.
@@ -14,10 +17,11 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  // Filled in so the prototype can be tried with one tap.
-  final TextEditingController _staffId = TextEditingController(text: 'RK-1042');
-  final TextEditingController _password = TextEditingController(text: 'demo1234');
+  // Without a server the fields are filled in, so the prototype can be tried with one tap.
+  final TextEditingController _staffId = TextEditingController(text: Server.enabled ? '' : 'RK-1042');
+  final TextEditingController _password = TextEditingController(text: Server.enabled ? '' : 'demo1234');
   bool _hidden = true;
+  bool _busy = false;
   String? _error;
 
   @override
@@ -27,10 +31,34 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  void _submit() {
-    final error = TeamScope.read(context).logIn(_staffId.text, _password.text);
-    if (error != null) {
-      setState(() => _error = error);
+  Future<void> _submit() async {
+    if (_busy) {
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final error = await TeamScope.read(context).logIn(_staffId.text, _password.text);
+    if (!mounted) {
+      return;
+    }
+    setState(() {
+      _busy = false;
+      _error = error;
+    });
+  }
+
+  Future<void> _serverSettings() async {
+    final changed = await showServerDialog(context);
+    if (changed && mounted) {
+      setState(() {
+        _error = null;
+        if (Server.enabled && _staffId.text == 'RK-1042') {
+          _staffId.clear();
+          _password.clear();
+        }
+      });
     }
   }
 
@@ -54,7 +82,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          Text('baqala', style: display(28, color: AppColors.white)),
+                          Text(Shop.shortName, style: display(28, color: AppColors.white)),
                           const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -145,7 +173,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 const SizedBox(height: 18),
-                ActionButton(label: 'Log In', onTap: _submit),
+                ActionButton(label: _busy ? 'Logging in …' : 'Log In', onTap: _busy ? null : _submit),
                 const SizedBox(height: 18),
                 const SectionCard(
                   padding: EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -163,6 +191,16 @@ class _LoginScreenState extends State<LoginScreen> {
                         text: 'Ask your store owner to reset it. You cannot reset it yourself.',
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton(
+                    onPressed: _serverSettings,
+                    child: Text(
+                      Server.enabled ? 'Server: ${Server.url}' : 'Demo without server · connect a server',
+                      style: body(14, color: AppColors.secondary).copyWith(decoration: TextDecoration.underline),
+                    ),
                   ),
                 ),
               ],

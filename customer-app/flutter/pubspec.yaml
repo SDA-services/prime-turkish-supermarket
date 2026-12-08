@@ -14,6 +14,14 @@ dependencies:
   material_ui: ^1.0.0
   # Stripe's payment sheet: card, Apple Pay, Google Pay.
   flutter_stripe: ^15.0.0
+  # Remembers the server address of a demonstration.
+  shared_preferences: ^2.3.0
+  # Address map with a pin, tracking map (needs a Google Maps key, see shops/README.md).
+  google_maps_flutter: ^2.10.0
+  # "Use my location" on the address map.
+  geolocator: ^14.0.0
+  # Calling the store.
+  url_launcher: ^6.3.0
 
 dev_dependencies:
   flutter_test:

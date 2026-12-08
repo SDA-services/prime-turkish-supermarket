@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data.dart';
+import '../shop.dart';
 import '../team.dart';
 import '../theme.dart';
 import '../widgets/controls.dart';
@@ -51,7 +52,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final store = widget.chatId == TeamModel.storeChat;
     final messages = team.messages(widget.chatId);
     final subtitle = store
-        ? 'baqala Marina'
+        ? Shop.name
         : 'Order #${widget.chatId} · ${team.order(widget.chatId).stage.label}';
     return Scaffold(
       backgroundColor: AppColors.background,

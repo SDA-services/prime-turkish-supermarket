@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../catalog.dart';
 import '../data.dart';
 import '../team.dart';
 import '../theme.dart';
@@ -10,7 +9,7 @@ import 'controls.dart';
 Future<void> showMissingSheet(BuildContext context, Order order, String productId) {
   return showAppSheet<void>(context, (sheetContext) {
     final team = TeamScope.read(sheetContext);
-    final product = Catalog.product(productId);
+    final product = order.items.firstWhere((item) => item.productId == productId, orElse: () => OrderItem(productId, 1)).product;
     final alternative = team.alternativeFor(order, productId);
     return SheetFrame(
       title: '${product.name} not available?',

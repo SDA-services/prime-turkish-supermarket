@@ -192,8 +192,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('Home · ${cart.deliveryLabel}', style: body(14, color: AppColors.secondary)),
-                                Text('Marina Walk, Dubai Marina', style: body(16, weight: FontWeight.w600)),
+                                Text('${cart.addressLabel} · ${cart.deliveryLabel}', style: body(14, color: AppColors.secondary)),
+                                Text(cart.addressShort, style: body(16, weight: FontWeight.w600)),
                               ],
                             ),
                           ),

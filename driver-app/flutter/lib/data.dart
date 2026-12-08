@@ -1,4 +1,5 @@
 import 'catalog.dart';
+import 'shop.dart';
 
 /// Where an order stands, from the point of view of the rider or packer.
 enum Stage { fresh, packing, ready, onWay, arrived, done, declined }
@@ -42,12 +43,31 @@ extension OrderGroupInfo on OrderGroup {
 }
 
 class OrderItem {
-  const OrderItem(this.productId, this.quantity);
+  const OrderItem(this.productId, this.quantity, {this.name, this.unit, this.price});
 
   final String productId;
   final int quantity;
 
-  Product get product => Catalog.product(productId);
+  /// Name, unit and price as stored in the order on the server. Sample orders
+  /// leave them empty and take them from the catalogue.
+  final String? name;
+  final String? unit;
+  final int? price;
+
+  Product get product {
+    final known = Catalog.find(productId);
+    if (name == null) {
+      return known ?? Catalog.product(productId);
+    }
+    return Product(
+      id: productId,
+      categoryId: known?.categoryId ?? '',
+      name: name!,
+      unit: unit ?? '',
+      price: price ?? 0,
+      imageUrl: known?.imageUrl,
+    );
+  }
 }
 
 class Order {
@@ -62,8 +82,112 @@ class Order {
     required this.items,
     this.note = '',
     this.handover,
+    this.serverId,
+    this.phone = '',
+    this.lat,
+    this.lng,
+    this.serverTotal,
     Set<String>? packed,
   }) : packed = packed ?? <String>{};
+
+  /// An order as the server sends it (GET /v1/staff/orders).
+  factory Order.fromServer(Map<String, dynamic> json) {
+    final status = json['status'] as String? ?? 'new';
+    final customer = json['customer'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final location = json['location'] as Map<String, dynamic>?;
+    final times = json['times'] as Map<String, dynamic>? ?? const <String, dynamic>{};
+    final slot = json['slot'] as Map<String, dynamic>?;
+    final lat = (location?['lat'] as num?)?.toDouble();
+    final lng = (location?['lng'] as num?)?.toDouble();
+    final items = <OrderItem>[];
+    final packed = <String>{};
+    final order = Order(
+      id: json['code'] as String? ?? '${json['id']}',
+      serverId: json['id'] as int?,
+      customer: customer['name'] as String? ?? '',
+      phone: customer['phone'] as String? ?? '',
+      area: json['area'] as String? ?? '',
+      address: json['address'] as String? ?? '',
+      note: json['note'] as String? ?? '',
+      lat: lat,
+      lng: lng,
+      distance: lat == null || lng == null ? '' : Shop.distanceFromStore(lat, lng),
+      when: _whenText(status, times, slot),
+      stage: switch (status) {
+        'new' => Stage.fresh,
+        'packing' => Stage.packing,
+        'ready' => Stage.ready,
+        'onway' => Stage.onWay,
+        'arrived' => Stage.arrived,
+        _ => Stage.done,
+      },
+      items: items,
+      handover: json['handover'] as String?,
+      serverTotal: json['total'] as int?,
+      packed: packed,
+    );
+    order.problem = json['problem'] as String?;
+    order.feedback = json['feedback'] as String?;
+    for (final raw in (json['items'] as List<dynamic>? ?? const <dynamic>[])) {
+      final item = raw as Map<String, dynamic>;
+      final id = item['productId'] as String;
+      items.add(OrderItem(id, item['quantity'] as int, name: item['name'] as String?, unit: item['unit'] as String?, price: item['price'] as int?));
+      switch (item['state']) {
+        case 'packed':
+          packed.add(id);
+        case 'removed':
+          order.unavailable[id] = removed;
+        case 'replaced':
+        {
+          final r = item['replacement'] as Map<String, dynamic>;
+          final replacementId = r['productId'] as String;
+          order.unavailable[id] = replacementId;
+          order.replacementProducts[replacementId] = Product(
+            id: replacementId,
+            categoryId: Catalog.find(replacementId)?.categoryId ?? '',
+            name: r['name'] as String? ?? replacementId,
+            unit: r['unit'] as String? ?? '',
+            price: r['price'] as int? ?? 0,
+            imageUrl: Catalog.find(replacementId)?.imageUrl,
+          );
+        }
+      }
+    }
+    return order;
+  }
+
+  static String _clock(String? iso) {
+    if (iso == null) {
+      return '';
+    }
+    final time = DateTime.tryParse(iso)?.toLocal();
+    if (time == null) {
+      return '';
+    }
+    final hour = (time.hour + 11) % 12 + 1;
+    return '$hour:${time.minute.toString().padLeft(2, '0')} ${time.hour < 12 ? 'am' : 'pm'}';
+  }
+
+  static String _whenText(String status, Map<String, dynamic> times, Map<String, dynamic>? slot) {
+    if (status == 'delivered') {
+      return 'Delivered ${_clock(times['finished'] as String?)}';
+    }
+    if (status == 'returned') {
+      return 'Returned to store';
+    }
+    if (status == 'cancelled') {
+      return 'Cancelled by the store';
+    }
+    if (slot != null) {
+      return '${slot['start']} – ${slot['end']}';
+    }
+    final created = DateTime.tryParse(times['created'] as String? ?? '')?.toLocal();
+    if (created == null) {
+      return 'Now';
+    }
+    final by = created.add(const Duration(minutes: Shop.deliveryMinutes));
+    return 'Now · by ${_clock(by.toUtc().toIso8601String())}';
+  }
 
   /// Orders below this sum (in fils) pay the delivery fee.
   static const int freeDeliveryFrom = 3000;
@@ -100,6 +224,22 @@ class Order {
   /// Feedback the rider sent to the store after the delivery.
   String? feedback;
 
+  /// Id of the order on the server; null for sample orders.
+  final int? serverId;
+
+  /// Customer's phone number, for calls (orders from the server only).
+  final String phone;
+
+  /// Delivery position, if the customer set it on the map.
+  final double? lat;
+  final double? lng;
+
+  /// Total as the server calculated it.
+  final int? serverTotal;
+
+  /// Replacement products as the server stored them.
+  final Map<String, Product> replacementProducts = <String, Product>{};
+
   bool isRemoved(String productId) => unavailable[productId] == removed;
 
   Product? replacementFor(String productId) {
@@ -107,7 +247,7 @@ class Order {
     if (replacement == null || replacement == removed) {
       return null;
     }
-    return Catalog.product(replacement);
+    return replacementProducts[replacement] ?? Catalog.product(replacement);
   }
 
   Iterable<OrderItem> get kept => items.where((item) => !isRemoved(item.productId));
@@ -115,8 +255,12 @@ class Order {
   /// Number of single pieces in the bag.
   int get pieces => kept.fold<int>(0, (sum, item) => sum + item.quantity);
 
-  /// What the customer paid, in fils, including the delivery fee.
+  /// What the customer pays, in fils, including the delivery fee.
   int get total {
+    final fromServer = serverTotal;
+    if (fromServer != null) {
+      return fromServer;
+    }
     final goods = kept.fold<int>(0, (sum, item) {
       final product = replacementFor(item.productId) ?? item.product;
       return sum + product.price * item.quantity;
@@ -133,7 +277,7 @@ class Order {
 
   String get firstName => customer.split(' ').first;
 
-  String get initials => customer.split(' ').where((word) => word.isNotEmpty).map((word) => word[0]).join();
+  String get initials => customer.split(' ').where((word) => word.isNotEmpty).map((word) => word[0]).take(2).join();
 }
 
 enum ChatFrom { me, them, system }

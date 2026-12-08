@@ -3,13 +3,32 @@
 Die gemeinsame Stelle, über die Kunden-App, Fahrer-App und Dashboard Daten
 austauschen: Produkte, Bestellungen, Team-Konten, Standort, Chat, Kennzahlen.
 Läuft auf Cloudflare Workers, die Daten liegen in einer D1-Datenbank.
+Ein Server gehört zu genau einem Shop (White Label): Name, Währung, Zeitzone,
+Liefergebiet und Bestellnummern kommen aus `shops/<id>/shop.json`
+(Variable `SHOP_CONFIG`, siehe `src/shop.js`). Der Server liefert auch das
+Laden-Dashboard aus (`store-dashboard/web`): `/` ist das Dashboard, `/v1/...`
+die Schnittstelle.
+
+**Vorführung auf dem eigenen PC:** `npm run demo` (oder `npm run demo -- <shop-id>`),
+siehe `shops/README.md`.
 
 ## Stand
 
-Erste Version. Sie ist lokal getestet (`npm test`: 46 Prüfungen über eine ganze
-Bestellung, 39 Prüfungen zum Bezahlen), aber **noch nicht veröffentlicht**.
-Die Kunden-App kann sich verbinden (Variable `API_URL`), Fahrer-App und
-Dashboard noch nicht.
+Lokal getestet (`npm test`: 55 Prüfungen über eine ganze Bestellung,
+Shop-Einstellungen und Adresssuche, 39 Prüfungen zum Bezahlen), aber **noch
+nicht veröffentlicht**. Kunden-App, Team-App und Dashboard sind angebunden.
+
+Neu für White Label und Karten:
+
+| Schnittstelle | Zweck |
+|---|---|
+| `GET /v1/config` | öffentliche Shop-Einstellungen (Name, Farben, Währung, Ladenposition, Liefergebiet) |
+| `GET /v1/geo/reverse?lat=&lng=` | Position → Straße (Google Geocoding, braucht `GOOGLE_MAPS_SERVER_KEY`) |
+| `GET /v1/geo/search?q=` | Adresssuche rund um den Laden |
+| `GET/POST /v1/owner/categories` | Kategorien fürs Dashboard |
+
+Bestellungen außerhalb des Liefergebiets (`delivery.radiusKm`) lehnt der
+Server ab (`outside_area`).
 
 Enthalten:
 

@@ -4,6 +4,7 @@ import '../cart.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/delivery_time_sheet.dart';
+import '../widgets/shop_images.dart';
 import 'address_screen.dart';
 import 'cart_screen.dart';
 import 'category_screen.dart';
@@ -31,7 +32,7 @@ class ShopScreen extends StatelessWidget {
                   Expanded(
                     child: Pressable(
                       onTap: () => open<void>(context, const AddressScreen()),
-                      label: 'Deliver to Dubai Marina. Change address',
+                      label: 'Deliver to ${cart.hasAddress ? cart.area : 'an address you choose'}. Change address',
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -39,7 +40,7 @@ class ShopScreen extends StatelessWidget {
                           Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text('Dubai Marina', style: body(17, color: AppColors.white, weight: FontWeight.w600)),
+                              Text(cart.hasAddress ? (cart.area.isNotEmpty ? cart.area : cart.street) : 'Choose address', style: body(17, color: AppColors.white, weight: FontWeight.w600)),
                               const SizedBox(width: 4),
                               const AppIcon('chev_down', size: 16, color: AppColors.white),
                             ],
@@ -264,7 +265,7 @@ class _CategoryCard extends StatelessWidget {
           children: [
             Text(category.name, style: display(18)),
             const SizedBox(height: 8),
-            Image.asset(category.image, height: 105, fit: BoxFit.contain, excludeFromSemantics: true),
+            CategoryImage(category, height: 105),
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
@@ -314,7 +315,7 @@ class _PopularCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Image.asset(product.image, width: 112, height: 100, fit: BoxFit.contain, excludeFromSemantics: true),
+            ProductImage(product, width: 112, height: 100),
             const SizedBox(height: 2),
             Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(15, weight: FontWeight.w600)),
             Text(product.unit, style: body(12, color: AppColors.secondary)),

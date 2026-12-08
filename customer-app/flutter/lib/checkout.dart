@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'api.dart';
 import 'cart.dart';
+import 'shop.dart';
 import 'theme.dart';
 
 /// The customer closed Stripe's payment sheet without paying.
@@ -23,7 +24,12 @@ class PaymentCancelled implements Exception {
 Future<void> placeOrderAndPay(CartModel cart) async {
   final created = await Api.post('/v1/orders', {
     'customer': {'name': cart.customerName, 'phone': cart.customerPhone},
-    'address': {'line': cart.addressLine, 'area': 'Dubai Marina'},
+    'address': {
+      'line': cart.addressLine,
+      'area': cart.area,
+      if (cart.lat != null && cart.lng != null) 'lat': cart.lat,
+      if (cart.lat != null && cart.lng != null) 'lng': cart.lng,
+    },
     'note': cart.riderNote,
     if (!cart.deliverNow)
       'slot': {
@@ -55,11 +61,11 @@ Future<void> placeOrderAndPay(CartModel cart) async {
       await Stripe.instance.initPaymentSheet(
         paymentSheetParameters: SetupPaymentSheetParameters(
           paymentIntentClientSecret: payment['clientSecret'] as String,
-          merchantDisplayName: 'baqala',
-          applePay: Api.appleMerchantId.isEmpty ? null : const PaymentSheetApplePay(merchantCountryCode: 'AE'),
+          merchantDisplayName: Shop.name,
+          applePay: Api.appleMerchantId.isEmpty ? null : const PaymentSheetApplePay(merchantCountryCode: Shop.country),
           googlePay: PaymentSheetGooglePay(
-            merchantCountryCode: 'AE',
-            currencyCode: 'AED',
+            merchantCountryCode: Shop.country,
+            currencyCode: Shop.currency,
             testEnv: payment['testMode'] == true,
           ),
           style: ThemeMode.light,

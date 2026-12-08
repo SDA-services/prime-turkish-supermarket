@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../cart.dart';
 import '../theme.dart';
+import '../widgets/shop_images.dart';
+import 'address_screen.dart';
 import 'product_screen.dart';
 import 'shop_screen.dart';
 import 'tracking_screen.dart';
@@ -139,7 +141,7 @@ class SavedScreen extends StatelessWidget {
                     Pressable(
                       onTap: () => open<String>(context, ProductScreen(product: product)),
                       label: 'View ${product.name}',
-                      child: Image.asset(product.image, width: 64, height: 64, fit: BoxFit.contain, excludeFromSemantics: true),
+                      child: ProductImage(product, width: 64, height: 64),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
@@ -203,7 +205,7 @@ class AccountScreen extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Column(
               children: [
-                OptionRow(icon: 'pin', caption: 'Addresses', value: 'Home · Marina Walk', onTap: () {}),
+                OptionRow(icon: 'pin', caption: 'Addresses', value: '${AppScope.of(context).addressLabel} · ${AppScope.of(context).addressShort}', onTap: () => open<void>(context, const AddressScreen())),
                 const ColoredBox(color: AppColors.separator, child: SizedBox(height: 1, width: double.infinity)),
                 OptionRow(icon: 'card', caption: 'Payment', value: 'Add a card', onTap: () {}),
                 const ColoredBox(color: AppColors.separator, child: SizedBox(height: 1, width: double.infinity)),

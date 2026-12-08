@@ -72,6 +72,7 @@ function dartDefines(shop, app) {
     SHOP_NAME: shop.name,
     SHOP_SHORT_NAME: shop.shortName,
     APP_NAME: shop.apps[app].name,
+    COUNTRY: shop.country || 'AE',
     CURRENCY: shop.currency.code,
     CURRENCY_DECIMALS: String(shop.currency.decimals),
     STORE_LAT: String(shop.store.lat),
@@ -88,7 +89,7 @@ function dartDefines(shop, app) {
     BRAND_BACKGROUND: argb(b.background),
     API_URL: process.env.API_URL || '',
     MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY || '',
-    APPLE_MERCHANT_ID: shop.apps.appleMerchantId || '',
+    APPLE_MERCHANT_ID: process.env.APPLE_MERCHANT_ID || shop.apps.appleMerchantId || '',
   };
 }
 

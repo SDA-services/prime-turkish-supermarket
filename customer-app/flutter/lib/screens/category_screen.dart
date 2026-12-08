@@ -4,6 +4,7 @@ import '../cart.dart';
 import '../models.dart';
 import '../theme.dart';
 import '../widgets/product_widgets.dart';
+import '../widgets/shop_images.dart';
 import 'cart_screen.dart';
 import 'product_screen.dart';
 
@@ -77,7 +78,7 @@ class _CategoryScreenState extends State<CategoryScreen> {
                             ],
                           ),
                         ),
-                        Image.asset(category.image, width: 104, height: 78, fit: BoxFit.contain, excludeFromSemantics: true),
+                        CategoryImage(category, width: 104, height: 78),
                       ],
                     ),
                   ),

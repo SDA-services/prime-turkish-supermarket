@@ -3,22 +3,24 @@ import 'package:material_ui/material_ui.dart';
 
 import 'cart.dart';
 import 'models.dart';
+import 'shop.dart';
 
 /// Colours of the design. One brand green, lime as the accent on green,
 /// yellow only for deals, pastel tints per category (see models.dart).
 class AppColors {
   static const Color ink = Color(0xFF0B0F0C);
   static const Color secondary = Color(0xFF5F6360);
-  static const Color background = Color(0xFFF4F6EF);
+  static const Color background = ShopColors.background;
   static const Color separator = Color(0xFFE2E6DA);
   static const Color fill = Color(0xFFE8EBE0);
   static const Color white = Color(0xFFFFFFFF);
-  static const Color brand = Color(0xFF0B6B3A);
-  static const Color brandSoft = Color(0xFFE3F3E8);
-  static const Color heroStart = Color(0xFF0D7040);
-  static const Color heroEnd = Color(0xFF095730);
-  static const Color lime = Color(0xFFC8F169);
-  static const Color mint = Color(0xFFE4F3E9);
+  // The brand colours come from the shop's settings (shop.dart).
+  static const Color brand = ShopColors.primary;
+  static const Color brandSoft = ShopColors.primarySoft;
+  static const Color heroStart = ShopColors.heroStart;
+  static const Color heroEnd = ShopColors.heroEnd;
+  static const Color lime = ShopColors.accent;
+  static const Color mint = ShopColors.mint;
   static const Color deal = Color(0xFFFFD60A);
   static const Color saved = Color(0xFFFF3B30);
   static const Color mapGround = Color(0xFFECEFE8);
@@ -50,8 +52,9 @@ TextStyle body(double size, {Color color = AppColors.ink, FontWeight weight = Fo
   return TextStyle(fontSize: size, height: 1.3, fontWeight: weight, color: color);
 }
 
-/// Prices are kept in fils (1/100 AED) so sums never pick up rounding errors.
-String aed(int fils) => 'AED ${(fils / 100).toStringAsFixed(2)}';
+/// Prices are kept in the smallest unit (fils, cents) so sums never pick up
+/// rounding errors. Shown in the shop's currency.
+String aed(int fils) => Shop.money(fils);
 
 /// Icons are small PNGs in assets/icons, tinted at runtime.
 class AppIcon extends StatelessWidget {

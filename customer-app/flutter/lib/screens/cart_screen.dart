@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../cart.dart';
 import '../theme.dart';
 import '../widgets/delivery_time_sheet.dart';
+import '../widgets/shop_images.dart';
 import 'address_screen.dart';
 
 /// Cart: progress towards free delivery, the items, delivery options and
@@ -86,7 +87,7 @@ class CartScreen extends StatelessWidget {
                                 ),
                                 child: Row(
                                   children: [
-                                    Image.asset(lines[i].product.image, width: 60, height: 60, fit: BoxFit.contain, excludeFromSemantics: true),
+                                    ProductImage(lines[i].product, width: 60, height: 60),
                                     const SizedBox(width: 12),
                                     Expanded(
                                       child: Column(
@@ -125,7 +126,7 @@ class CartScreen extends StatelessWidget {
                             OptionRow(
                               icon: 'pin',
                               caption: 'Deliver to',
-                              value: 'Home · Marina Walk',
+                              value: '${cart.addressLabel} · ${cart.hasAddress ? (cart.street.isNotEmpty ? cart.street : cart.area) : 'Set address'}',
                               onTap: () => open<void>(context, const AddressScreen()),
                             ),
                             const ColoredBox(color: AppColors.separator, child: SizedBox(height: 1, width: double.infinity)),

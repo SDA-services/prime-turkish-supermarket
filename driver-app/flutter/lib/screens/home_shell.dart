@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data.dart';
+import '../shop.dart';
 import '../team.dart';
 import '../theme.dart';
 import '../widgets/controls.dart';
@@ -137,12 +138,12 @@ class _OrdersTab extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('baqala Marina · Shift until 10:00 pm', style: body(13, color: AppColors.mint)),
-                        Semantics(header: true, child: Text('Hello, Rashid', style: display(28, color: AppColors.white))),
+                        Text(team.live ? Shop.name : '${Shop.name} · Shift until 10:00 pm', style: body(13, color: AppColors.mint)),
+                        Semantics(header: true, child: Text('Hello, ${team.firstName}', style: display(28, color: AppColors.white))),
                       ],
                     ),
                   ),
-                  const Avatar('RK', fontSize: 16),
+                  Avatar(team.initials, fontSize: 16),
                 ],
               ),
               const SizedBox(height: 14),
@@ -439,14 +440,14 @@ class _ProfileTab extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  const Avatar('RK', size: 56, fontSize: 20),
+                  Avatar(team.initials, size: 56, fontSize: 20),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Rashid K.', style: body(18, weight: FontWeight.w600)),
-                        Text('Rider and packer · baqala Marina', style: body(15, color: AppColors.secondary)),
+                        Text(team.staffName, style: body(18, weight: FontWeight.w600)),
+                        Text('${team.roleLabel} · ${Shop.name}', style: body(15, color: AppColors.secondary)),
                       ],
                     ),
                   ),
@@ -458,7 +459,7 @@ class _ProfileTab extends StatelessWidget {
               children: [
                 Expanded(child: _Figure(value: '${team.deliveredToday}', caption: 'deliveries today')),
                 const SizedBox(width: 12),
-                const Expanded(child: _Figure(value: '2–10 pm', caption: 'today’s shift')),
+                Expanded(child: _Figure(value: '${team.count(OrderGroup.active)}', caption: 'orders in progress')),
               ],
             ),
             const SizedBox(height: 12),
@@ -514,8 +515,8 @@ class _ProfileTab extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 12),
-            SectionCard(
+            if (!team.live) const SizedBox(height: 12),
+            if (!team.live) SectionCard(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

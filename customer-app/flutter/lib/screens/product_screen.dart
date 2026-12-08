@@ -6,6 +6,7 @@ import '../models.dart';
 import '../theme.dart';
 import '../widgets/delivery_time_sheet.dart';
 import '../widgets/product_widgets.dart';
+import '../widgets/shop_images.dart';
 import 'cart_screen.dart';
 import 'category_screen.dart';
 
@@ -102,7 +103,7 @@ class _ProductScreenState extends State<ProductScreen> {
                         clipBehavior: Clip.none,
                         children: [
                           Positioned.fill(
-                            child: Image.asset(product.image, fit: BoxFit.contain, semanticLabel: product.name),
+                            child: ProductImage(product, semanticLabel: product.name),
                           ),
                           if (percent != null) Positioned(left: 0, top: 0, child: DealBadge(percent: percent, large: true)),
                           Positioned(right: -6, top: -6, child: SaveButton(product: product, background: AppColors.background)),
@@ -183,7 +184,7 @@ class _ProductScreenState extends State<ProductScreen> {
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Image.asset(other.image, width: 104, height: 84, fit: BoxFit.contain, excludeFromSemantics: true),
+                                    ProductImage(other, width: 104, height: 84),
                                     const SizedBox(height: 4),
                                     Text(other.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: body(14, weight: FontWeight.w600)),
                                     Text(aed(other.price), style: body(14, weight: FontWeight.w700)),

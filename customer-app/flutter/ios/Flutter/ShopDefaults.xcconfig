@@ -1,0 +1,5 @@
+// Values of the demo shop. tools/shop.mjs writes Shop.xcconfig with the
+// values of the shop being built; it overrides these.
+SHOP_BUNDLE_ID=ae.baqala.baqala
+SHOP_APP_NAME=baqala
+MAPS_API_KEY=

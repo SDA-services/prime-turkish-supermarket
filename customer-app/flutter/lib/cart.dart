@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'models.dart';
+import 'shop.dart';
 
 class CartLine {
   const CartLine(this.product, this.quantity);
@@ -14,9 +15,9 @@ class CartLine {
 /// Everything the screens share: cart, saved products and the delivery time.
 /// Kept in memory only. A real app would load and store this through a backend.
 class CartModel extends ChangeNotifier {
-  /// Orders from AED 30 are delivered free, below that delivery costs AED 5.
-  static const int freeDeliveryFrom = 3000;
-  static const int deliveryFee = 500;
+  /// Delivery rules of the store (from the server; AED 30 and AED 5 in the demo).
+  static int get freeDeliveryFrom => Catalog.freeDeliveryFrom;
+  static int get deliveryFee => Catalog.deliveryFee;
 
   static const List<String> days = ['Today', 'Tomorrow', 'Sat 5 Dec'];
   static const List<String> slots = ['6:00 – 7:00 pm', '7:00 – 8:00 pm', '8:00 – 9:00 pm', '9:00 – 10:00 pm'];
@@ -35,6 +36,17 @@ class CartModel extends ChangeNotifier {
   String apartment = '';
   String riderNote = '';
   String addressLabel = 'Home';
+
+  /// Street and area of the delivery address, and the pin on the map.
+  String street = Shop.id == 'demo' ? 'Marina Walk' : '';
+  String area = Shop.id == 'demo' ? 'Dubai Marina' : '';
+  double? lat;
+  double? lng;
+
+  bool get hasAddress => street.isNotEmpty || area.isNotEmpty;
+
+  /// "Marina Walk, Dubai Marina", or a hint while no address is set.
+  String get addressShort => hasAddress ? [street, area].where((t) => t.isNotEmpty).join(', ') : 'Set delivery address';
 
   /// The order on the tracking screen: its number, and for orders placed on
   /// the server its id and the secret token that opens it.
@@ -108,9 +120,17 @@ class CartModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setLocation({required String street, required String area, double? lat, double? lng}) {
+    this.street = street;
+    this.area = area;
+    this.lat = lat;
+    this.lng = lng;
+    notifyListeners();
+  }
+
   /// Street line sent to the shop, for example "Marina Walk, Tower 4, Apt 1204".
   String get addressLine {
-    return ['Marina Walk', if (building.isNotEmpty) building, if (apartment.isNotEmpty) 'Apt $apartment'].join(', ');
+    return [if (street.isNotEmpty) street, if (building.isNotEmpty) building, if (apartment.isNotEmpty) 'Apt $apartment'].join(', ');
   }
 
   void setDelivery({required bool now, int? day, int? slot}) {
@@ -169,7 +189,7 @@ class CartModel extends ChangeNotifier {
   }
 
   String get deliveryLabel {
-    return deliverNow ? 'Now · 30–45 min' : '${days[dayIndex]}, ${slots[slotIndex]}';
+    return deliverNow ? 'Now · ${Shop.deliveryMinutes}–${Shop.deliveryMinutes + 15} min' : '${days[dayIndex]}, ${slots[slotIndex]}';
   }
 }
 

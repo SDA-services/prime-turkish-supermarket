@@ -17,7 +17,7 @@ class Category {
 }
 
 class Product {
-  const Product({required this.id, required this.categoryId, required this.name, required this.unit, required this.price, this.oldPrice});
+  const Product({required this.id, required this.categoryId, required this.name, required this.unit, required this.price, this.oldPrice, this.imageUrl, this.inStock = true});
 
   final String id;
   final String categoryId;
@@ -30,7 +30,15 @@ class Product {
   /// Previous price in fils while the product is on offer.
   final int? oldPrice;
 
+  /// Photo on the web, set by the store in the dashboard.
+  final String? imageUrl;
+
+  final bool inStock;
+
+  /// Bundled sample photo; only exists for the sample products.
   String get image => 'assets/images/prod-$id.jpg';
+
+  bool get hasBundledImage => Catalog.bundled.contains(id);
 
   int? get discountPercent {
     final old = oldPrice;
@@ -41,9 +49,59 @@ class Product {
   }
 }
 
-/// Sample data. Replace with the shop's real catalogue and product photos.
+/// The shop's products. Starts with sample data; with a server the real
+/// catalogue replaces it (see [load]).
 class Catalog {
-  static const List<Category> categories = [
+  /// Products that have a photo in assets/images.
+  static const Set<String> bundled = {
+    'banana', 'apple', 'strawberry', 'orange', 'avocado', 'pear', 'tomato', 'carrot', 'cucumber', 'pepper', 'loaf', 'baguette',
+    'bun', 'donut', 'steak', 'fish', 'drumstick', 'salmon', 'milk', 'eggs', 'cheese', 'yogurt', 'dates', 'almonds', 'walnuts',
+    'pistachios', 'juice', 'applejuice', 'water', 'can',
+  };
+
+  static List<Category> categories = _sampleCategories;
+  static List<Product> products = _sampleProducts;
+
+  /// Replaces the sample data with the catalogue from the server's /v1/catalog.
+  static void loadFrom(Map<String, dynamic> json) {
+    final cats = <Category>[];
+    for (final raw in (json['categories'] as List<dynamic>? ?? const <dynamic>[])) {
+      final c = raw as Map<String, dynamic>;
+      final tint = int.tryParse((c['tint'] as String? ?? '#E8EBE0').replaceFirst('#', 'FF'), radix: 16) ?? 0xFFE8EBE0;
+      cats.add(Category(id: c['id'] as String, name: c['name'] as String, shortName: c['shortName'] as String? ?? c['name'] as String, tint: Color(tint), fromPrice: 0));
+    }
+    final prods = <Product>[];
+    for (final raw in (json['products'] as List<dynamic>? ?? const <dynamic>[])) {
+      final p = raw as Map<String, dynamic>;
+      prods.add(Product(
+        id: p['id'] as String,
+        categoryId: p['categoryId'] as String,
+        name: p['name'] as String,
+        unit: p['unit'] as String? ?? '',
+        price: p['price'] as int? ?? 0,
+        oldPrice: p['oldPrice'] as int?,
+        imageUrl: p['imageUrl'] as String?,
+        inStock: p['inStock'] as bool? ?? true,
+      ));
+    }
+    if (cats.isNotEmpty) {
+      categories = cats;
+    }
+    if (prods.isNotEmpty) {
+      products = prods;
+    }
+  }
+
+  static Product? find(String id) {
+    for (final p in products) {
+      if (p.id == id) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  static const List<Category> _sampleCategories = [
     Category(id: 'fruitveg', name: 'Fruits & Vegetables', shortName: 'Fruits & Veg', tint: Color(0xFFD9F7DD), fromPrice: 395),
     Category(id: 'bakery', name: 'Bakery', shortName: 'Bakery', tint: Color(0xFFFDEFB8), fromPrice: 450),
     Category(id: 'meatfish', name: 'Meat & Fish', shortName: 'Meat & Fish', tint: Color(0xFFFDD9C7), fromPrice: 1800),
@@ -52,7 +110,7 @@ class Catalog {
     Category(id: 'drinks', name: 'Juices & Water', shortName: 'Drinks', tint: Color(0xFFFBD3D6), fromPrice: 150),
   ];
 
-  static const List<Product> products = [
+  static const List<Product> _sampleProducts = [
     Product(id: 'banana', categoryId: 'fruitveg', name: 'Bananas', unit: '1 kg', price: 525, oldPrice: 650),
     Product(id: 'apple', categoryId: 'fruitveg', name: 'Red Apples', unit: '1 kg', price: 750),
     Product(id: 'strawberry', categoryId: 'fruitveg', name: 'Strawberries', unit: '250 g', price: 1150, oldPrice: 1400),

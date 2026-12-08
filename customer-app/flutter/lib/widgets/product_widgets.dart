@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../models.dart';
 import '../theme.dart';
+import 'shop_images.dart';
 
 /// Row of category pills. Lets the customer switch category from anywhere
 /// in the catalogue, including the product page.
@@ -40,7 +41,7 @@ class CategoryRail extends StatelessWidget {
                         height: 32,
                         padding: const EdgeInsets.all(4),
                         decoration: BoxDecoration(color: category.tint, shape: BoxShape.circle),
-                        child: Image.asset(category.image, fit: BoxFit.contain, excludeFromSemantics: true),
+                        child: CategoryImage(category),
                       ),
                       const SizedBox(width: 8),
                       Text(
@@ -84,7 +85,7 @@ class ProductCard extends StatelessWidget {
                   child: Pressable(
                     onTap: onOpen,
                     label: 'View ${product.name}',
-                    child: Image.asset(product.image, fit: BoxFit.contain, excludeFromSemantics: true),
+                    child: ProductImage(product),
                   ),
                 ),
                 if (percent != null) Positioned(left: 0, top: 0, child: DealBadge(percent: percent)),

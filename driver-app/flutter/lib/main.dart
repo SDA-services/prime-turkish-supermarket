@@ -3,10 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import 'screens/call_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
+import 'server.dart';
+import 'shop.dart';
 import 'team.dart';
 import 'theme.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Server.init();
   runApp(const TeamApp());
 }
 
@@ -22,6 +26,13 @@ class _TeamAppState extends State<TeamApp> {
   final TeamModel _team = TeamModel();
 
   @override
+  void initState() {
+    super.initState();
+    // Stay logged in between app starts.
+    _team.restore();
+  }
+
+  @override
   void dispose() {
     _team.dispose();
     super.dispose();
@@ -32,7 +43,7 @@ class _TeamAppState extends State<TeamApp> {
     return TeamScope(
       team: _team,
       child: MaterialApp(
-        title: 'baqala Team',
+        title: Shop.appName,
         debugShowCheckedModeBanner: false,
         theme: ThemeData(
           useMaterial3: true,

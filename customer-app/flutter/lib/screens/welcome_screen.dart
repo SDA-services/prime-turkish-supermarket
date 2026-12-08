@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatf
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../api.dart';
 import '../models.dart';
+import '../shop.dart';
 import '../theme.dart';
+import '../widgets/server_dialog.dart';
 import 'home_shell.dart';
 
 /// First screen: a slowly moving wall of products, two buttons, and a sheet
@@ -48,10 +51,20 @@ class WelcomeScreen extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // A long press on the shop name opens the server settings (for demonstrations).
+                    GestureDetector(
+                      onLongPress: () async {
+                        if (await showServerDialog(context)) {
+                          await loadCatalog();
+                        }
+                      },
+                      child: Text(Shop.shortName, textAlign: TextAlign.center, style: display(20, color: AppColors.lime)),
+                    ),
+                    const SizedBox(height: 6),
                     Text('Market fresh.\nAt your door.', textAlign: TextAlign.center, style: display(34, color: AppColors.white)),
                     const SizedBox(height: 8),
                     Text(
-                      'Groceries delivered across Dubai, now or in a time slot you choose.',
+                      'Groceries from ${Shop.name}, now or in a time slot you choose.',
                       textAlign: TextAlign.center,
                       style: body(16, color: AppColors.nightSoft),
                     ),
@@ -160,14 +173,15 @@ class _TileWallState extends State<_TileWall> with SingleTickerProviderStateMixi
   }
 
   Widget _column(int index, double width) {
-    final categories = Catalog.categories;
+    // Decoration only: the bundled sample pictures.
+    final categories = Catalog.categories.where((c) => c.hasBundledImage).toList();
     final photos = ['banana', 'apple', 'strawberry', 'orange', 'avocado', 'pear', 'tomato', 'dates', 'almonds'];
     final tiles = <Widget>[];
     // The same six tiles twice, so the loop restarts without a visible jump.
     for (var round = 0; round < 2; round++) {
       for (var i = 0; i < _tilesPerLoop; i++) {
         final slot = i + index * 2;
-        if (i.isEven) {
+        if (i.isEven && categories.isNotEmpty) {
           final category = categories[slot % categories.length];
           tiles.add(_tile(category.image, category.tint, width));
         } else {
@@ -407,7 +421,7 @@ class _SignInSheetState extends State<SignInSheet> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(_signUp ? 'Already have an account?' : 'New to baqala?', style: body(15, color: AppColors.nightSoft)),
+                  Text(_signUp ? 'Already have an account?' : 'New to ${Shop.shortName}?', style: body(15, color: AppColors.nightSoft)),
                   Pressable(
                     onTap: () => setState(() => _signUp = !_signUp),
                     child: SizedBox(

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../data.dart';
+import '../shop.dart';
 import '../team.dart';
 import '../theme.dart';
 import '../widgets/controls.dart';
@@ -37,7 +38,7 @@ class CallScreen extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  'baqala call · your number stays hidden',
+                  '${Shop.shortName} call · your number stays hidden',
                   style: body(15, color: AppColors.nightSoft),
                   textAlign: TextAlign.center,
                 ),
