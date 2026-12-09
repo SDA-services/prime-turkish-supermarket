@@ -76,6 +76,8 @@ jobs:
       SHOP: ${{ vars.SHOP || 'demo' }}
       GOOGLE_MAPS_SERVER_KEY: ${{ secrets.GOOGLE_MAPS_SERVER_KEY }}
       GOOGLE_MAPS_BROWSER_KEY: ${{ vars.GOOGLE_MAPS_BROWSER_KEY }}
+      # Test server only: "yes" lets testers sign in without Apple or Google.
+      DEMO_LOGIN: ${{ vars.DEMO_LOGIN }}
       # Sign in with Apple: revoking the Apple login when a customer deletes the account.
       APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
       APPLE_KEY_ID: ${{ vars.APPLE_KEY_ID }}

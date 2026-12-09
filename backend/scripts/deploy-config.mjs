@@ -29,6 +29,9 @@ config.vars.SHOP_CONFIG = JSON.stringify(shop);
 config.d1_databases[0].database_name = NAME;
 if (shop.id !== 'demo') config.name = `${shop.id}-api`;
 config.vars.GOOGLE_MAPS_BROWSER_KEY = process.env.GOOGLE_MAPS_BROWSER_KEY || '';
+// Test server only: sign in without Apple or Google (repository variable DEMO_LOGIN = yes).
+if (process.env.DEMO_LOGIN === 'yes') config.vars.DEMO_LOGIN = 'yes';
+else delete config.vars.DEMO_LOGIN;
 
 // Picture store for product pictures (Cloudflare R2). R2 has to be switched on
 // once in the Cloudflare dashboard (R2 > Purchase / Enable, free up to 10 GB).
