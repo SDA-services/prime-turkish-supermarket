@@ -364,8 +364,8 @@ class _SignInSheetState extends State<SignInSheet> {
       if (_error != null) Padding(padding: const EdgeInsets.only(top: 12), child: Text(_error!, style: body(14, color: const Color(0xFFFFB4A8)))),
       const SizedBox(height: 14),
       Text(
-        'We only receive your name and e-mail from Apple or Google. Personal data of your orders is deleted after ${Shop.privacyWeeks} weeks, '
-        'and you can delete your account at any time in the app.',
+        'We only receive your name and e-mail from Apple or Google. Your orders, addresses and invoices are deleted from your account '
+        'after ${Shop.privacyWeeks} weeks, and you can delete your account at any time in the app.',
         style: body(13, color: AppColors.nightSoft),
       ),
       const SizedBox(height: 8),

@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../api.dart';
+import '../shop.dart';
 import '../theme.dart';
 
 /// Invoice of a delivered order (and credit notes, if the shop gave money
@@ -172,7 +173,15 @@ class _InvoiceScreenState extends State<InvoiceScreen> {
                 Expanded(child: Text('Invoice · #${widget.orderCode}', style: display(22))),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            SectionCard(
+              color: const Color(0xFFFFF4D6),
+              child: Text(
+                'This invoice is deleted from your account ${Shop.privacyWeeks} weeks after the order. Save it as a PDF if you need it later.',
+                style: body(14),
+              ),
+            ),
+            const SizedBox(height: 12),
             if (_error != null)
               Text(_error!, style: body(15, color: const Color(0xFF9B1C13)))
             else if (invoices == null)

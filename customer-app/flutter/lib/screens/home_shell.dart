@@ -418,8 +418,8 @@ class _AccountScreenState extends State<AccountScreen> {
               ),
             const SizedBox(height: 18),
             Text(
-              'Privacy: ${Shop.name} deletes name, phone, address and chat of finished orders after ${Shop.privacyWeeks} weeks. '
-              'Your account stays until you delete it.',
+              'Privacy: ${Shop.privacyWeeks} weeks after an order, ${Shop.name} deletes it from your account with name, phone, address, '
+              'chat and invoice. Save invoices you need as a PDF before then. Your account stays until you delete it.',
               style: body(13, color: AppColors.secondary),
             ),
             const SizedBox(height: 12),
